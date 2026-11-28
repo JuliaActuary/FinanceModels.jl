@@ -68,6 +68,47 @@ ForwardDiff 1.
 - Derivatives of intervals that end at infinity where the discount factor diverges, and of the
   empty interval `discount(curve, Inf, Inf)` at a zero limiting rate, are tracked in #381.
 
+### EIOPA risk-free curves, volatility adjustment and rate shocks
+
+The new `EIOPA` module builds the Solvency II risk-free term structures that apply from
+30 January 2027: the basic curve, the volatility-adjusted (VA) curve, and the upward and downward
+interest-rate shocks. It follows EIOPA's technical documentation of May 2026 (EIOPA-BoS-26/198)
+and Delegated Regulation (EU) 2026/269. The caller supplies the market observations or published
+rates, the ultimate forward rate and the spreads; the module does not fetch data. See "EIOPA
+Risk-free Curves" in the guide.
+
+- **Inputs.** `EIOPA.RFRInputs` holds selected swap or government-bond observations, the first
+  smoothing point (FSP), the last-liquid-forward-rate (LLFR) weights, the ultimate forward rate
+  (UFR) and the convergence parameter. `EIOPA.PublishedRFR` starts from published annual basic
+  rates and the official controls instead. `EIOPA.VAInputs` holds the risk-corrected spreads and
+  one source for the credit spread sensitivity ratio (CSSR).
+- **Two calculations.** `EIOPA.calculate` returns full-precision curves and supports first-order
+  ForwardDiff derivatives. `EIOPA.publication` reproduces the staged rounding of EIOPA's
+  demonstration workbook and rejects dual numbers. The tests reproduce the workbook of
+  19 May 2026: seven curves at every annual maturity to year 150, and its full-precision
+  intermediate values.
+- **Shocks.** `EIOPA.ShockParameters()` holds the standard-formula table of Articles 166 and 167,
+  and accepts custom parameters. Shocks need `RFRInputs`: a published basic curve does not
+  determine the stressed LLFRs, so `PublishedRFR` with shock parameters throws.
+- **Asset revaluation.** `EIOPA.asset_spread_shock(curve, shift::Rate)` applies the parallel spread
+  increase at all maturities in the compounding of `shift`. It takes no plain number:
+  `Continuous(log1p(v))` multiplies annual-effective factors by `1 + v`, and `Periodic(v, 1)` adds
+  `v` to the annual-effective zero rate. `EIOPA.cssr` gives the statutory ratio from asset and
+  liability sensitivities.
+- **One interpretation to know.** Under the undertaking-specific adjustment, the notional VA uses
+  the unadjusted currency spread, as the demonstration workbook does; the technical documentation
+  does not settle that step.
+
+Two curve types support the module and can be used on their own:
+
+- `Spline.ConstantForward()` interpolates log discount factors linearly, so forwards are constant
+  between knots. `ZeroRateCurve(rates, tenors, Spline.ConstantForward())` returns a
+  `Yield.ConstantForward`, and `fit(Spline.ConstantForward(), quotes, Fit.Bootstrap())` bootstraps
+  one.
+- `Yield.ExponentialForward(base; start, initial_forward, ufr, α)` keeps `base` up to `start` and
+  lets the instantaneous forward converge from `initial_forward` to `ufr` at speed `α` afterwards,
+  with exact limits at infinity.
+
 ## v7.3.3
 
 ### `Spline.Akima()`: the kink guard follows DataInterpolations 10.1.5

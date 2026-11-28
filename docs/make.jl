@@ -19,6 +19,7 @@ makedocs(;
             "Stochastic Models" => "stochastic.md",
             "Interpolation Methods" => "interpolation.md",
             "Fitting a Curve to a Bond Portfolio" => "bond_portfolio_fit.md",
+            "EIOPA Risk-free Curves" => "eiopa.md",
             "Sensitivities Through Calibration" => "calibration_sensitivities.md",
             "Contracts" => "contracts.md",
             "Rates" => "Rates.md",
