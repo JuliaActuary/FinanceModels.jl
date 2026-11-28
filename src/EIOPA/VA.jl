@@ -5,6 +5,9 @@ Statutory credit spread sensitivity ratio: clamp the PVBP ratio to [0,1], or
 return one when liability PVBP is nonpositive (Article 51a). Both inputs must be
 finite. PVBP inputs use the same units and sign convention (value decreases for
 a positive spread increase). This exception is omitted from RFR TD §9.3.2.
+The ratio jumps from one to zero where liability PVBP turns positive against a
+nonpositive asset PVBP; a derivative taken at zero liability PVBP is that of the
+constant one and does not show the jump.
 """
 function cssr(assets_pvbp, liabilities_pvbp)
     _require(_finite((assets_pvbp, liabilities_pvbp)), "PVBP values must be finite")

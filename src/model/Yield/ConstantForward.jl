@@ -30,14 +30,17 @@ ConstantForward(rates, tenors; extrapolation = :flat_forward) =
 __build(::Sp.ConstantForward, interpolation, g::KnotGrid; extrapolation = :flat_forward) = ConstantForward(g; extrapolation)
 __tail(c::ConstantForward) = c._tail
 __extends(::ConstantForward) = false
-__in_tail(c::ConstantForward, t) = __primal(t) >= c._tail.last_tenor
+# Segments are chosen by primal values. A knot that carries a derivative still sits at its primal
+# time: ForwardDiff orders equal values by their partials, so comparing a time with such a knot
+# would move a query at the knot into the segment on its left.
+__in_tail(c::ConstantForward, t) = __primal(t) >= __primal(c._tail.last_tenor)
 function force_of_interest(c::ConstantForward, t)
     __check_time(t, "instantaneous_forward")
     return __in_tail(c, t) ? __tail_forward(c._tail, t) : __interior_forward(c, t)
 end
 
 function __constant_forward_segment(c::ConstantForward, t)
-    i = searchsortedlast(c.tenors, __primal(t))
+    i = searchsortedlast(c.tenors, __primal(t); by = __primal)
     i = min(i, length(c.tenors) - 1)
     i == 0 && return (zero(first(c.tenors)), zero(first(c._rates)), first(c._rates))
     a, b = c.tenors[i], c.tenors[i + 1]
@@ -49,5 +52,5 @@ function __interior_log_discount(c::ConstantForward, t)
     return La + (t - a) * f
 end
 __interior_zero(c::ConstantForward, t) =
-    __primal(t) < first(c.tenors) ? first(c._rates) + zero(t) : __interior_log_discount(c, t) / t
+    __primal(t) < __primal(first(c.tenors)) ? first(c._rates) + zero(t) : __interior_log_discount(c, t) / t
 __interior_forward(c::ConstantForward, t) = last(__constant_forward_segment(c, t)) + zero(t)

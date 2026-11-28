@@ -1,5 +1,7 @@
 _require(ok, message) = ok || throw(ArgumentError("EIOPA: " * message))
 _finite(xs) = all(isfinite, xs)
+# Compares neighbours directly: a difference of unsigned maturities wraps and is always positive.
+_increasing(xs) = all(k -> xs[k] < xs[k + 1], firstindex(xs):(lastindex(xs) - 1))
 
 """
     EIOPA.RFRInputs(rates, tenors; fsp, llfr_weights, ufr::Rate, α,
@@ -28,7 +30,7 @@ struct RFRInputs{R, T, W, U, A, C}
     function RFRInputs(rates, tenors; fsp, llfr_weights, ufr::Rate, α, instrument = :swaps, frequency = 1, cra_bp = 0)
         r, t, w = collect(rates), collect(tenors), collect(llfr_weights)
         _require(!isempty(t) && length(r) == length(t) == length(w), "rates, tenors and weights must have equal nonzero lengths")
-        _require(_finite(t) && all(x -> x > 0 && isinteger(x), t) && all(>(0), diff(t)), "DLT maturities must be positive, strictly increasing integers")
+        _require(_finite(t) && all(x -> x > 0 && isinteger(x), t) && _increasing(t), "DLT maturities must be positive, strictly increasing integers")
         _require(fsp in t && isinteger(fsp), "FSP must be an observed DLT maturity")
         values = __primal.(w)
         _require(_finite(w) && all(>=(0), values) && isapprox(sum(values), 1; atol = 1.0e-12, rtol = 0), "LLFR weights must be nonnegative and sum to one")

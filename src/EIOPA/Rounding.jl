@@ -18,7 +18,11 @@ function _excel_round_exact(x::AbstractFloat, digits::Integer)
     decimal = round(BigInt, value * scale) / scale
     unit = ten^digits
     rounded = round(BigInt, decimal * unit, RoundNearestTiesAway)
-    return iszero(rounded) ? copysign(zero(x), x) : oftype(x, rounded / unit)
+    iszero(rounded) && return copysign(zero(x), x)
+    # The result is the decimal `rounded × 10^-digits`. Parsing it gives the nearest float.
+    # Converting the rational `rounded / unit` instead divides in `BigFloat` at the caller's
+    # precision, so the published number would depend on `setprecision`.
+    return parse(typeof(x), string(rounded, "e", -digits))
 end
 
 _excel_round(x::AbstractFloat, digits::Integer) = _excel_round_exact(x, digits)

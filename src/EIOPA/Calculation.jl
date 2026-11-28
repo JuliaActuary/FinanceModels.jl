@@ -79,7 +79,7 @@ independently of whether the inputs are market observations or published rates.
 function publication(i::Union{RFRInputs, PublishedRFR}; va_inputs::Union{Nothing, VAInputs} = nothing, shock_parameters::Union{Nothing, ShockParameters} = nothing, maturities = 1:150)
     _require(!_has_dual((i, va_inputs, shock_parameters)), "publication rounding does not support automatic differentiation; use calculate")
     t = collect(maturities)
-    _require(!isempty(t) && _finite(t) && all(x -> x > 0 && isinteger(x), t) && all(>(0), diff(t)), "publication maturities must be increasing positive integers")
+    _require(!isempty(t) && _finite(t) && all(x -> x > 0 && isinteger(x), t) && _increasing(t), "publication maturities must be increasing positive integers")
     r = _calculate(i, va_inputs, shock_parameters, _round_rate, _round_va)
     output(c) = c === nothing ? nothing : [_round_rate(_annual(c, m)) for m in t]
     series = map(output, r.curves)

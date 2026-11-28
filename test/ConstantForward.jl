@@ -8,6 +8,10 @@ using ForwardDiff
     @test discount(c, 2) ≈ exp(-(0.02 + (0.16 - 0.02) / 3))
     @test rate(forward(c, 1.1, 3.9)) ≈ (0.16 - 0.02) / 3
     @test rate(Yield.instantaneous_forward(c, 4)) ≈ (0.3 - 0.16) / 6
+    # Before the first knot the zero rate is flat, so the forward equals it.
+    @test rate(Yield.instantaneous_forward(c, 0.5)) == 0.02
+    @test discount(c, 0.5) ≈ exp(-0.01)
+    @test rate(forward(c, 0.5, 2.0)) ≈ (0.02 * 0.5 + (0.16 - 0.02) / 3) / 1.5
     @test ForwardDiff.derivative(t -> rate(zero(c, t)), 1.0) ≈ (0.16 - 0.02) / 3 - 0.02
     @test reconstruct(c) == c
     @test (@set c.rates = [0.03, 0.04, 0.03]) == reconstruct(c; rates = [0.03, 0.04, 0.03])
@@ -35,6 +39,42 @@ using ForwardDiff
     r = [0.02, 0.03, 0.04]
     fd = [(valuation(r + 1.0e-6 * (1:3 .== k)) - valuation(r - 1.0e-6 * (1:3 .== k))) / 2.0e-6 for k in 1:3]
     @test ForwardDiff.gradient(valuation, r) ≈ fd rtol = 1.0e-7
+end
+
+@testset "Constant-forward queries at a knot that carries a derivative" begin
+    D = ForwardDiff.Dual{:knot}
+    # The forward at a knot is the forward of the segment on its right, whichever way the knot moves.
+    at_interior(k) = rate(Yield.instantaneous_forward(Yield.ConstantForward([0.01, 0.03, 0.04], [1.0, k, 5.0]), k))
+    at_first(k) = rate(Yield.instantaneous_forward(Yield.ConstantForward([0.01, 0.03], [k, 5.0]), k))
+    at_last(k, extrapolation) =
+        rate(Yield.instantaneous_forward(Yield.ConstantForward([0.01, 0.03], [1.0, k]; extrapolation), k))
+    @test at_interior(3.0) ≈ (5 * 0.04 - 3 * 0.03) / (5 - 3)
+    @test at_first(1.0) ≈ (5 * 0.03 - 1 * 0.01) / (5 - 1)
+    @test at_last(5.0, :flat_zero) == 0.03
+    for seed in (-1.0, 1.0)
+        x = at_interior(D(3.0, seed))
+        @test ForwardDiff.value(x) == at_interior(3.0)
+        # d/dk of (5 * 0.04 - 0.03k) / (5 - k) at k = 3
+        @test ForwardDiff.partials(x)[1] ≈ seed * (5 * 0.04 - 5 * 0.03) / (5 - 3)^2
+        x = at_first(D(1.0, seed))
+        @test ForwardDiff.value(x) == at_first(1.0)
+        # d/dk of (5 * 0.03 - 0.01k) / (5 - k) at k = 1
+        @test ForwardDiff.partials(x)[1] ≈ seed * (5 * 0.03 - 5 * 0.01) / (5 - 1)^2
+        # At the last knot the tail applies: a flat zero rate has the forward 0.03 wherever the knot is.
+        x = at_last(D(5.0, seed), :flat_zero)
+        @test ForwardDiff.value(x) == 0.03
+        @test ForwardDiff.partials(x)[1] == 0
+        # The discount factor at the moving knot is exp(-0.03k).
+        d = discount(Yield.ConstantForward([0.01, 0.03, 0.04], [1.0, D(3.0, seed), 5.0]), D(3.0, seed))
+        @test ForwardDiff.partials(d)[1] ≈ -0.03 * exp(-0.09) * seed
+        # A time derivative at a knot is from the right, also where the knot has a derivative of its
+        # own: the zero rate at t beside the first knot k is (0.01k + (t - k) * forward) / t.
+        t, k = D(1.0, 1.0, 0.0), D(1.0, 0.0, seed)
+        z = rate(zero(Yield.ConstantForward([0.01, 0.03], [k, 5.0]), t))
+        @test ForwardDiff.value(z) == 0.01
+        @test ForwardDiff.partials(z)[1] ≈ at_first(1.0) - 0.01
+        @test ForwardDiff.partials(z)[2] ≈ -seed * (at_first(1.0) - 0.01)
+    end
 end
 
 @testset "Exponential-forward extrapolation" begin
@@ -65,6 +105,8 @@ end
     @test discount(rebuilt, 60) == discount(c, 60)
     @test rate(Yield.instantaneous_forward(c, 20)) ≈ 0.035 + 0.005 * exp(-1.1)
     @test discount(c, 10, 20) ≈ exp(-0.035 * 10 - 0.005 * (-expm1(-1.1)) / 0.11)
+    # An interval that starts after `start`: the forward has already decayed for five years.
+    @test discount(c, 15, 25) ≈ exp(-0.035 * 10 - 0.005 * exp(-0.11 * 5) * (-expm1(-1.1)) / 0.11)
     @test discount(c, 0, 30) ≈ discount(c, 30)
     @test discount(c, 5, 30) * discount(c, 30, 5) ≈ 1
     @test discount(c, 10 + 1.0e-10) ≈ discount(base, 10) rtol = 1.0e-10
@@ -78,6 +120,8 @@ end
     @test discount(c, Inf, Inf) == 1
     @test discount(make(0.03, 0.04, 1.0e-14), 10, 11) ≈ exp(-0.04)
     @test rate(forward(make(0.03, 0.04, nextfloat(0.0)), 10.0, 10.1)) ≈ 0.04
+    # Small α * dt uses the series: ten years at α = 1e-9 integrate the decay to 10 * (1 - 0.5e-8).
+    @test -log(discount(make(0.03, 0.04, 1.0e-9), 10, 20)) ≈ 0.3 + 0.1 * (1 - 0.5e-8) rtol = 1.0e-13
     setprecision(256) do
         high = Yield.ExponentialForward(base; start = 10, initial_forward = Continuous(big"0.04"), ufr = Continuous(big"0.035"), α = big"1e-6")
         expected = big"0.035" + big"0.005" * (-expm1(-big"1e-6")) / big"1e-6"

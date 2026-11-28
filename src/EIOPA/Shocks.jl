@@ -19,7 +19,7 @@ struct ShockParameters{T, U, A, D, B, F, S}
     function ShockParameters(tenors; up_relative, up_absolute, down_relative, down_absolute, floor, ufr_shift_bp = 15)
         t = collect(tenors)
         vs = map(collect, (up_relative, up_absolute, down_relative, down_absolute, floor))
-        _require(!isempty(t) && _finite(t) && all(>(0), t) && all(>(0), diff(t)), "shock tenors must be finite, positive and strictly increasing")
+        _require(!isempty(t) && _finite(t) && all(>(0), t) && _increasing(t), "shock tenors must be finite, positive and strictly increasing")
         _require(all(v -> length(v) == length(t) && _finite(v), vs), "shock vectors must be finite and aligned to tenors")
         _require(all(v -> all(x -> __primal(x) >= 0, v), vs[1:4]) && all(x -> __primal(x) > -1, vs[5]), "shocks must be nonnegative and floors greater than -1")
         _require(isfinite(ufr_shift_bp) && __primal(ufr_shift_bp) >= 0, "UFR shock must be finite and nonnegative")

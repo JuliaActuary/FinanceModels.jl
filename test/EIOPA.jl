@@ -166,6 +166,15 @@ end
     @test r.diagnostics.notional_va == 0.006
     @test r.diagnostics.total_va == 0.006
     @test r.rates.va[1] == EIOPA._round_rate((1 + r.rates.basic[1]) * 1.006 - 1)
+    # A decimal tie takes the exact path. Its result does not depend on the caller's BigFloat precision.
+    setprecision(BigFloat, 16) do
+        low = EIOPA.publication(i; va_inputs = EIOPA.VAInputs(rcs_currency = 0.007, cssr = 1.0))
+        @test low.diagnostics.notional_va === 0.006
+        @test low.rates.va == r.rates.va
+        @test EIOPA._round_va(0.00005) === 0.0001
+        @test EIOPA._excel_round_exact(0.0123, 4) === 0.0123
+        @test EIOPA._excel_round_exact(-2.675, 2) === -2.68
+    end
 end
 
 @testset "Publication rounding fast path and fallback" begin
@@ -243,6 +252,12 @@ end
     @test rate(zero(r.bootstrapped, 0)) ≈ log1p(0.019)
     @test discount(r.bootstrapped, 3) ≈ exp(-(2log1p(0.019) + (5log1p(0.029) - 2log1p(0.019)) / 3))
     @test r.diagnostics.llfr ≈ (5log1p(0.029) - 2log1p(0.019)) / 3
+    # Swap coupons at the stated frequency: a 2% semiannual par swap on a flat first segment
+    # gives the zero rate 2 * log(1.01).
+    semiannual = EIOPA.calculate(input(; frequency = 2)).bootstrapped
+    @test rate(zero(semiannual, 2)) ≈ 2log1p(0.01)
+    @test pv(semiannual, ParSwapYield(0.03, 5; frequency = 2).instrument) ≈ 1
+    @test rate(zero(EIOPA.calculate(input()).bootstrapped, 2)) ≈ log1p(0.02)
     @test EIOPA.cssr(1.0, 0.0) == 1
     @test EIOPA.cssr(-2.0, -1.0) == 1
     @test EIOPA.cssr(-1.0, 2.0) == 0
@@ -257,6 +272,18 @@ end
         v = EIOPA.VAInputs(rcs_currency = 0.01, rcs_country = 0.02, debt_to_assets = debt, use_macro_va = true, cssr = 0.5)
         @test EIOPA.calculate(i; va_inputs = v).diagnostics.macro_va ≈ 0.85 * 0.5 * 0.007 * weight atol = 1.0e-15
     end
+    # No macro VA while the country spread is below 1.3 times the currency spread, at any weight.
+    below = EIOPA.calculate(i; va_inputs = EIOPA.VAInputs(rcs_currency = 0.01, rcs_country = 0.012, debt_to_assets = 1.0, use_macro_va = true, cssr = 0.5))
+    @test below.diagnostics.country_weight == 1
+    @test below.diagnostics.macro_va == 0
+    @test below.diagnostics.total_va ≈ 0.00425
+    # Publication rounds the sum of currency and macro VA once: 85.425 bp + 22.3975 bp is 108 bp,
+    # where the two rounded separately give 85 bp + 22 bp.
+    macro_on = EIOPA.publication(i; va_inputs = EIOPA.VAInputs(rcs_currency = 0.01005, rcs_country = 0.0157, debt_to_assets = 1.0, use_macro_va = true, cssr = 1.0))
+    @test macro_on.diagnostics.currency_va ≈ 0.0085425
+    @test macro_on.diagnostics.macro_va ≈ 0.00223975
+    @test macro_on.diagnostics.total_va == 0.0108
+    @test macro_on.rates.va[1] == EIOPA._round_rate((1 + macro_on.rates.basic[1]) * 1.0108 - 1)
     @test_throws ArgumentError EIOPA.VAInputs(rcs_currency = 0.01, use_macro_va = true, usa = 1.0)
     @test_throws ArgumentError EIOPA.VAInputs(rcs_currency = 0.01, usa = 1.051)
     @test EIOPA.calculate(i; va_inputs = EIOPA.VAInputs(rcs_currency = 0.01, usa = 1.05, cssr = 1.0)).diagnostics.total_va ≈ 0.008925
@@ -285,9 +312,28 @@ end
     pub = EIOPA.publication(i; shock_parameters = floor)
     @test all(==(-0.0123456), pub.rates.down)
     @test EIOPA._annual(EIOPA.calculate(i; shock_parameters = floor).curves.down, 1) ≈ -0.0123456
+    # Custom shock parameters are interpolated linearly between their tenors: at year 3 of a
+    # [1, 5] grid the relative shocks are 0.4 up and 0.3 down, the absolute ones 0.005 and 0.002.
+    custom = EIOPA.ShockParameters(
+        [1, 5]; up_relative = [0.6, 0.2], up_absolute = [0.01, 0.0],
+        down_relative = [0.5, 0.1], down_absolute = [0.004, 0.0], floor = [-0.02, -0.01]
+    )
+    shocked = EIOPA.calculate(i; shock_parameters = custom)
+    year3 = EIOPA._annual(shocked.bootstrapped, 3)
+    @test EIOPA._annual(shocked.curves.up, 3) ≈ year3 * 1.4 + 0.005
+    @test EIOPA._annual(shocked.curves.down, 3) ≈ year3 * 0.7 - 0.002
+    @test EIOPA._floor(custom, 3) ≈ -0.015
     @test_throws ArgumentError EIOPA.RFRInputs([0.02, 0.03], [2, 2]; fsp = 2, llfr_weights = [0.0, 1.0], ufr = Periodic(0.03, 1), α = 0.11)
     @test_throws ArgumentError input([NaN, 0.03])
     @test_throws ArgumentError EIOPA.publication(i; maturities = [2, 1])
+    # Unsigned maturities: the difference of a descending pair wraps to a positive number.
+    @test_throws ArgumentError EIOPA.RFRInputs([0.05, 0.02], UInt[5, 2]; fsp = 2, llfr_weights = [0.0, 1.0], ufr = Periodic(0.03, 1), α = 0.11)
+    @test EIOPA.RFRInputs([0.02, 0.05], UInt[2, 5]; fsp = 2, llfr_weights = [1.0, 0.0], ufr = Periodic(0.03, 1), α = 0.11).tenors == [2, 5]
+    @test_throws ArgumentError EIOPA.publication(i; maturities = UInt[2, 1])
+    @test_throws ArgumentError EIOPA.ShockParameters(
+        UInt[20, 1]; up_relative = [0.0, 0.0], up_absolute = [0.0, 0.0],
+        down_relative = [0.0, 0.0], down_absolute = [0.0, 0.0], floor = [-0.01, -0.01]
+    )
     val(x) = discount(EIOPA.calculate(input(x)).curves.basic, 60)
     x = [0.02, 0.03]
     fd = [(val(x + 1.0e-6 * (1:2 .== k)) - val(x - 1.0e-6 * (1:2 .== k))) / 2.0e-6 for k in 1:2]
