@@ -1,6 +1,11 @@
 # FinanceModels.jl release notes
 
-## v7.4.0 (unreleased)
+## v7.4.0
+
+This release adds `quote_shift`, which shifts quoted rates without a refit, and the `EIOPA` module
+for Solvency II risk-free curves. Zero-native curves take their limits at infinity from the curve
+tail, and `implied_quote` and the `Spline.Akima()` kink guard have fixes. FinanceModels now
+requires DataInterpolations 10.1.5, PrecompileTools 1.2.1 and Roots 2.2.7 or later.
 
 ### Quote shifts: `quote_shift`
 
@@ -109,8 +114,6 @@ Two curve types support the module and can be used on their own:
   lets the instantaneous forward converge from `initial_forward` to `ufr` at speed `α` afterwards,
   with exact limits at infinity.
 
-## v7.3.3
-
 ### `Spline.Akima()`: the kink guard follows DataInterpolations 10.1.5
 
 An Akima knot whose slope weight is tiny against the largest takes a fallback slope. Through
@@ -126,8 +129,6 @@ Curves and derivatives away from those two points are unchanged.
 FinanceModels now requires DataInterpolations 10.1.5 or later (it allowed 9.2 and up), so that it
 follows one Akima rule, and PrecompileTools 1.2.1, which that release requires.
 
-## v7.3.2
-
 ### `implied_quote`: a root the first search only nearly reached
 
 `implied_quote` searches for its quote with the secant method and falls back to a bracketed search
@@ -140,8 +141,6 @@ bracket. A 50-year `ZCBYield` on a flat curve between -4.338% and -4.330% (annua
 one such case: the first search stopped at a yield whose price was off by 9e-7 of the quote's size.
 The swaption critical rate uses the same search and gets the same retry. Results that did not throw
 are unchanged.
-
-## v7.3.1
 
 ### `implied_quote`: derivatives when the quote moves a payment date
 
@@ -158,30 +157,13 @@ derivative with respect to the curve's rate was -0.6054. It is now -0.5871, the 
 Families whose dates are fixed by the maturity, which includes every family FinanceModels defines,
 are unchanged.
 
-### `Spline.MonotoneConvex()`: the first and last knot intervals have no kink at equal forwards
-
-A MonotoneConvex curve switches formula where two adjacent discrete forwards are equal, and its
-derivatives with respect to the knot rates treated every interval beside such a pair as a kink:
-second derivatives threw, and a fit that ended there could not be differentiated. The first and
-the last knot interval do not switch there. The forward at the curve's end is set from its
-neighbor's, so the interval's two boundary deviations keep one ratio as the knot rates move, and
-one Hagan–West polynomial, linear in them, applies on both sides of equal forwards. This holds
-while the forwards at both ends of the interval are strictly inside their positivity bounds.
-
-- A curve with two knots has only those two intervals. `fit(Spline.MonotoneConvex(),
-  CMTYield.(0.04, [2, 4]), Fit.LeastSquares())` threw; it now returns the flat curve at
-  `2log(1 + 4%/2)` that reprices both bonds, and the fitted rates have derivatives with respect to
-  the quotes (as they now do after the default fit of the same quotes).
-- On a longer curve, values in the first and last intervals have second derivatives where the
-  neighboring discrete forwards are equal. Values in the interval between still throw there: that
-  kink is real.
-- Values and first derivatives are unchanged, up to rounding at the equal forwards.
-
 ## v7.3.0
 
 This release adds `Fit.LeastSquares`, a least-squares calibration for any model, corrects
 Hull–White paths on curves whose forward has kinks, and prices Monte Carlo present values one
 scenario at a time. Hull–White path discount factors and `pv_mc` values computed from them change.
+`Spline.MonotoneConvex()` curves also gain their derivatives in the first and last knot intervals
+at equal forwards.
 
 ### Least-squares fits with one solver for every model: `Fit.LeastSquares`
 
@@ -296,6 +278,25 @@ through `simulate`.
 
 Values and the order of random draws are unchanged. If pricing a scenario throws, the caller's
 random number generator has advanced through that scenario and no further.
+
+### `Spline.MonotoneConvex()`: the first and last knot intervals have no kink at equal forwards
+
+A MonotoneConvex curve switches formula where two adjacent discrete forwards are equal, and its
+derivatives with respect to the knot rates treated every interval beside such a pair as a kink:
+second derivatives threw, and a fit that ended there could not be differentiated. The first and
+the last knot interval do not switch there. The forward at the curve's end is set from its
+neighbor's, so the interval's two boundary deviations keep one ratio as the knot rates move, and
+one Hagan–West polynomial, linear in them, applies on both sides of equal forwards. This holds
+while the forwards at both ends of the interval are strictly inside their positivity bounds.
+
+- A curve with two knots has only those two intervals. `fit(Spline.MonotoneConvex(),
+  CMTYield.(0.04, [2, 4]), Fit.LeastSquares())` threw; it now returns the flat curve at
+  `2log(1 + 4%/2)` that reprices both bonds, and the fitted rates have derivatives with respect to
+  the quotes (as they now do after the default fit of the same quotes).
+- On a longer curve, values in the first and last intervals have second derivatives where the
+  neighboring discrete forwards are equal. Values in the interval between still throw there: that
+  kink is real.
+- Values and first derivatives are unchanged, up to rounding at the equal forwards.
 
 ## v7.2.0
 
