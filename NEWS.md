@@ -76,7 +76,7 @@ in the fit stopped it:
   derivatives are identical.
 
 The verifier that `juliac --trim=safe` runs, with WasmCodegen's patches, reports no errors for
-`fit(Spline.Linear(), quotes, Fit.Bootstrap())` on Julia 1.13.4 with Roots 3 (FinanceCore 3.0.3
+`fit(Spline.Linear(), quotes, Fit.Bootstrap())` on Julia 1.13.4 with Roots 3 (FinanceCore 3.1.0
 or later allows it; Roots 2's solvers cannot be compiled this way). `juliac --trim=safe` itself
 does not yet compile a program that loads FinanceModels: see the limits below.
 
