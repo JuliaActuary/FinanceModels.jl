@@ -231,7 +231,7 @@ FinanceCore.present_value(m::Yield.Constant, c::NestedConditional{V}) where {V} 
         @test_throws "singular" fit(Spline.Linear(), free, Fit.Bootstrap())
         # model calibrations that are not differentiated
         @test_throws "reconstruct" ForwardDiff.derivative(
-            x -> discount(fit(Yield.NelsonSiegel(), ZCBPrice.(exp.(-rates .* tenors) .+ x, tenors)), 3.0), 0.0
+            x -> discount(fit(Yield.NelsonSiegel(), ZCBPrice.(exp.(-rates .* tenors) .+ x, tenors), Fit.Loss(x -> x^2)), 3.0), 0.0
         )
     end
 

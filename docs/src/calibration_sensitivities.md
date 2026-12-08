@@ -124,7 +124,8 @@ for the calculation and written back at the end, so they still never mix.
 | `fit(curve, quotes)`, refitting an existing knot curve | with one knot per quote | the spline fit on the curve's knots; another number of knots throws a `DimensionMismatch` |
 | `fit(model, quotes, Fit.LeastSquares(; weights))`, a spline, a knot curve or a model with `variables` | yes, with any number of quotes | the optimality condition at a certified local minimum; also with respect to the weights |
 | `fit(Yield.SmithWilson(…), quotes)` | quote prices and cashflow amounts (such as `Bond.Fixed` coupons) | differentiates the closed form directly; values match the primal fit to rounding, not bitwise |
-| other models (`Yield.NelsonSiegel`, `Yield.Constant`, short-rate models) with `Fit.Loss` | no | `fit` throws an `ArgumentError`; use `Fit.LeastSquares()` |
+| `fit(Yield.NelsonSiegel(), quotes)` and `fit(Yield.NelsonSiegelSvensson(), quotes)` | where the fit is a certified minimum | `Fit.LeastSquares(certify = false)`; a fit the certificate declines throws a `FitConvergenceError` when differentiated |
+| other models (`Yield.Constant`, short-rate models), and these two, with `Fit.Loss` | no | `fit` throws an `ArgumentError`; use `Fit.LeastSquares()` |
 
 Dual numbers may appear in quote prices, in the rates of `Bond.Fixed` and `Bond.Floating`, in
 the amounts of `Cashflow`, `Composite`, and `FX.BasisSwapLeg` instruments (which covers

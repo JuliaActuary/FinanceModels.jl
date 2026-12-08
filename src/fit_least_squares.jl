@@ -159,7 +159,14 @@ end
 # Nielsen's update of the damping `μ`. It ends where the undamped Gauss–Newton step moves no price by
 # more than `__LSQ_STEP` of its size (`__price_move`; `prices` and `floor` are weighted as the
 # residuals are), or has stopped shrinking, and returns that point without judging it:
-# `__certify_minimum` does.
+# `__certify_minimum` or `__price_fit` does. With the point it returns the sum of squares there
+# (`value`) and why it stopped (`stop`):
+#
+# - `:step`: the Gauss–Newton step is that small (or no parameter moves a residual at all);
+# - `:flat`: a step's predicted reduction of the sum of squares is rounding (`__LSQ_FLAT`), and the
+#   Gauss–Newton step has not become clearly smaller for `__LSQ_PATIENCE` accepted steps;
+# - `:budget`: `maxiters` iterations were taken;
+# - `:damping`: no step, however short, lowers the sum of squares.
 function __levenberg_marquardt(r::R, θ::Vector{T}, cfg::C, bounds, prices, floor, maxiters::Int) where {R, T, C}
     n = length(θ)
     f = r(θ)
@@ -173,7 +180,7 @@ function __levenberg_marquardt(r::R, θ::Vector{T}, cfg::C, bounds, prices, floo
     D = __column_norms(J)
     # No parameter moves a residual here, so there is no step to take. That is a minimum when the
     # residuals' curvature alone makes the Hessian positive definite, which is the certificate's call.
-    iszero(maximum(D)) && return (; θ, step = zero(T), iters = 0)
+    iszero(maximum(D)) && return (; θ, step = zero(T), iters = 0, stop = :step, value = sum(abs2, f))
     # A column that is zero here (a Nelson–Siegel decay time with no slope or hump yet) is damped at
     # rounding of the largest until it moves.
     widen!(D, J) = (c = __column_norms(J); D .= max.(D, c, eps(T) * maximum(c)); D)
@@ -185,7 +192,9 @@ function __levenberg_marquardt(r::R, θ::Vector{T}, cfg::C, bounds, prices, floo
     b = zeros(T, m + n)
     μ, ν = T(1.0e-3), T(2)
     iters = 0
-    while step > __LSQ_STEP && iters < maxiters
+    stop = :step
+    while step > __LSQ_STEP
+        iters < maxiters || (stop = :budget; break)
         iters += 1
         # The damped step minimizes ‖f + Jδ‖² + μ‖Dδ‖², as one least-squares problem.
         fill!(A, 0)
@@ -217,14 +226,14 @@ function __levenberg_marquardt(r::R, θ::Vector{T}, cfg::C, bounds, prices, floo
             else
                 waited += 1
             end
-            (flat && waited >= __LSQ_PATIENCE) && break
+            (flat && waited >= __LSQ_PATIENCE) && (stop = :flat; break)
         else
             μ *= ν
             ν *= 2
-            μ > 1.0e16 && break
+            μ > 1.0e16 && (stop = :damping; break)
         end
     end
-    return (; θ, step, iters)
+    return (; θ, step, iters, stop, value = sum(abs2, f))
 end
 
 # ── The minimum, and its derivatives ───────────────────────────────────────────────────
@@ -366,7 +375,7 @@ end
 #
 # The correction is a local estimate of the distance to the minimum, not a bound on it. Steps on the
 # way may not raise the sum of squares.
-function __certify_minimum(e, w, prices, floor, searched, outer, inner, maxiters)
+function __certify_minimum(e, w, prices, floor, searched, outer, inner, maxiters, strict = true)
     parameters, who = e.parameters, e.who
     θ = searched.θ
     stopped = searched.step > __LSQ_STEP && searched.iters >= maxiters
@@ -396,7 +405,9 @@ function __certify_minimum(e, w, prices, floor, searched, outer, inner, maxiters
             throw(failed("MonotoneConvex could not supply the second derivatives needed to certify this fit at the current knot rates", θ))
         end
         k = findfirst(iszero, diag(H))
-        k === nothing || throw(__undetermined(who, parameters, k))
+        # A variable that moves no price is the caller's to remove, unless the fit may be returned
+        # without the certificate: then it is one more minimum that the certificate declines.
+        k === nothing || throw(strict ? __undetermined(who, parameters, k) : failed("$(__parameter_name(parameters, k)) does not move any quote's price", θ))
         factors = __hessian_factors(H)
         factors isa String && throw(failed(factors, θ))
         C, d = factors
@@ -456,6 +467,14 @@ function __failure_hint(p::__Variables, x)
         "from a model nearer the fit."
 end
 
+# The caller's dual type, from the pricing errors at `θ` with their numbers in plain arithmetic, the
+# weights and the parameters' fixed numbers; `nothing` when the fit is not being differentiated.
+function __caller_dual_type(parameters, θ, quotes, weights)
+    model = parameters(θ)
+    errors = (__quote_value(model, q) - q.price for q in quotes)
+    return __common_dual_type(Iterators.flatten((errors, something(weights, ()), __parameter_duals(parameters))))
+end
+
 struct __Retag{T} end
 (::__Retag{T})(x) where {T} = x
 (::__Retag{T})(x::ForwardDiff.Dual{<:Any, V, K}) where {T, V, K} =
@@ -467,9 +486,7 @@ struct __Retag{T} end
 function __implicit_least_squares(outer::TO, inner, ::Type{Own}, parameters, primal_parameters, certificate, quotes, weights, who) where {TO, Own}
     # The caller's dual type, from the pricing errors at the fit with their numbers in plain arithmetic.
     (; θ, δ, C, d, uncertainty) = certificate
-    model = parameters(θ)
-    errors = (__quote_value(model, q) - q.price for q in quotes)
-    D = __common_dual_type(Iterators.flatten((errors, something(weights, ()), __parameter_duals(parameters))))
+    D = __caller_dual_type(parameters, θ, quotes, weights)
     D === nothing && return θ
     __resolved_curvature(uncertainty, C, d) || throw(
         FitConvergenceError(Optimization.SciMLBase.ReturnCode.Stalled, "$who: a two-sided sensitivity cannot be resolved at the precision of the quoted prices")
@@ -495,19 +512,162 @@ end
 __has_partials(x) = false
 __has_partials(x::ForwardDiff.Dual) = !iszero(ForwardDiff.partials(x)) || __has_partials(ForwardDiff.value(x))
 
-# Fit `parameters` from `θ0` to `quotes` with the weights and iteration limit of `method`, and return
-# the fitted parameter vector. The solve runs on `primal_quotes`; when `quotes`, the weights, or the
-# parameters' fixed numbers carry a caller's dual numbers, the vector carries the derivatives of the
-# minimum. The solve holds its owner number until it returns or throws.
-function __least_squares(parameters, θ0, quotes, primal_quotes, method, who)
+# ── Several starts, and a fit returned on the search's own evidence ────────────────────
+
+const __LSQ_REFINE = 10          # the lowest start's search goes on for up to this many times `maxiters`
+const __LSQ_BOUND = 1.0e-6       # a variable within this fraction of its interval from an end is at that end
+const __LSQ_ONE_SIDED = 1.0e-8   # the cosine between the residuals and a held variable's price slopes that counts as none
+const __LSQ_CURVATURE = 1.0e-8   # a Hessian eigenvalue below minus this (on a unit diagonal) is downward curvature
+
+# The search from `θ0` and from each of `more`, each for `maxiters` iterations. Returns the one that
+# ended on the lowest sum of squares: the first of equals, so `θ0` wins a tie. No start is judged
+# here, since a search that has not converged in `maxiters` may still be the one in the best valley.
+# A start in `more` whose prices are not finite is passed over; any other error is the caller's.
+function __search_starts(r, θ0, more, cfg, bounds, prices, floor, maxiters)
+    best = __levenberg_marquardt(r, θ0, cfg, bounds, prices, floor, maxiters)
+    for θ in more
+        s = try
+            __levenberg_marquardt(r, θ, cfg, bounds, prices, floor, maxiters)
+        catch err
+            err isa FitConvergenceError || rethrow()
+            continue
+        end
+        s.value < best.value && (best = s)
+    end
+    return best
+end
+
+# `parameters` with some of its variables held at their values in `θ`, whatever the vector it is
+# given holds there: a variable that a fit has taken to an end of its interval. The vector keeps its
+# length, and no price moves with a held variable.
+struct __Held{P, V}
+    parameters::P
+    θ::V
+    held::Vector{Bool}
+end
+(p::__Held)(x::AbstractVector) = p.parameters(map((h, at, v) -> h ? oftype(v, at) : v, p.held, p.θ, x))
+__switch_hint(p::__Held) = __switch_hint(p.parameters)
+
+# The fit of `Fit.LeastSquares(certify = false)` where the certificate declines: the parameters where
+# the search stopped, returned on these conditions (a `FitConvergenceError` otherwise) and with no
+# claim about how well the quotes determine them.
+#
+# - The search stopped of itself (`:step` or `:flat`, see `__levenberg_marquardt`), not on its budget
+#   and not because no step lowered the sum of squares.
+# - A bounded variable that the search took to an end of its interval, with the sum of squares still
+#   falling beyond it, is put on that end, and the others are searched again with it held there. The
+#   model must have finite prices there. A held variable is released again if, with the others
+#   refitted, the sum of squares falls on moving it back inside; at the point returned it does not
+#   for any held variable.
+# - The sum of squares does not curve downward in any direction of the variables that are not held:
+#   the search also stops at a maximum or a saddle it is started on, where its step is zero.
+function __price_fit(parameters, quotes, scale, w, ::Type{Own}, who, prices, floor, searched, outer, inner, budget) where {Own}
+    r = __Residuals(parameters, quotes, scale, Own, who)
+    scaled(x) = scale === nothing ? x : scale .* x
+    θ = copy(searched.θ)
+    failed(code, why) = FitConvergenceError(code, "$who did not reach a minimum: $why")
+    stalled = Optimization.SciMLBase.ReturnCode.Stalled
+    bounds = __bounds(parameters)
+    held = fill(false, length(θ))
+    upper = fill(false, length(θ))   # whether a held variable is on the upper end
+    settled = bounds === nothing
+    for _ in 1:(settled ? 0 : 2 * length(θ) + 2)
+        J = __pricing_jacobian(r, θ, inner)
+        f = r(θ)
+        g = J' * f   # the slope of half the sum of squares in each variable
+        reached = Int[]
+        released = false
+        for k in eachindex(θ)
+            if held[k]
+                # Released when the sum of squares falls on moving it back inside.
+                if (upper[k] ? g[k] : -g[k]) > __LSQ_ONE_SIDED * norm(view(J, :, k)) * norm(f)
+                    held[k] = false
+                    released = true
+                end
+            else
+                # Held at an end of its interval when the sum of squares falls beyond it.
+                margin = __LSQ_BOUND * (bounds[2][k] - bounds[1][k])
+                at_upper = bounds[2][k] - θ[k] <= margin && g[k] < 0
+                at_lower = θ[k] - bounds[1][k] <= margin && g[k] > 0
+                (at_upper || at_lower) || continue
+                held[k], upper[k] = true, at_upper
+                θ[k] = bounds[at_upper ? 2 : 1][k]
+                push!(reached, k)
+            end
+        end
+        (settled = !released && isempty(reached)) && break
+        current = __Residuals(__Held(parameters, copy(θ), copy(held)), quotes, scale, Own, who)
+        # An interval may end where the model is not defined (a decay time of zero).
+        priced = try
+            all(isfinite, current(θ))
+        catch err
+            err isa DomainError || rethrow()
+            false
+        end
+        priced || throw(
+            failed(
+                stalled, join(("$(__parameter_name(parameters, k)) was taken to the $(upper[k] ? "upper" : "lower") end of its interval" for k in reached), " and ") *
+                    ", where the model has no finite prices. Start from another model, or narrow the interval in `variables`."
+            )
+        )
+        all(held) && continue
+        cfg = ForwardDiff.JacobianConfig(current, θ, ForwardDiff.Chunk(θ), inner)
+        searched = __levenberg_marquardt(current, θ, cfg, bounds, scaled(prices), scaled(floor), budget)
+        θ = map((h, at, v) -> h ? at : v, held, θ, searched.θ)
+    end
+    settled || throw(failed(stalled, "variables kept reaching the ends of their intervals and leaving them again."))
+    searched.stop === :budget && throw(
+        FitConvergenceError(
+            Optimization.SciMLBase.ReturnCode.MaxIters,
+            "$who did not converge within $budget iterations: the search was still moving (a Gauss–Newton step moved a " *
+                "price by $(searched.step) of its size). Raise `maxiters`, or start from a model nearer the fit."
+        )
+    )
+    searched.stop === :damping && throw(
+        failed(stalled, "no step from where the search stood lowers the sum of squares, and the point is not one it converged to.")
+    )
+    free = findall(!, held)
+    if !isempty(free)
+        e = __Residuals(parameters, quotes, nothing, Own, who)
+        # The Hessian is known to the rounding of the prices (`R`, as in the certificate). Curvature
+        # within that of zero is not downward: a variable that moves no price where the search stopped
+        # (the decay time of a flat Nelson–Siegel curve) has none, and its row of the Hessian is noise.
+        spacing = __price_spacing.(Ref(parameters(θ)), quotes, prices, __quote_size.(prices, e(θ)))
+        H, R = try
+            __hessian(e, w, θ, outer, inner, w === nothing ? spacing : w .* spacing)
+        catch err
+            Yield.__is_mc_kink_error(err) || rethrow()
+            throw(failed(stalled, "MonotoneConvex could not supply the second derivatives needed to check this fit at the current knot rates"))
+        end
+        H, R = H[free, free], R[free, free]
+        d = map(h -> iszero(h) ? one(h) : sqrt(abs(h)), diag(H))
+        Hs = H ./ (d .* d')
+        allowed = __LSQ_CURVATURE + opnorm(R ./ (d .* d'), 1)
+        (all(isfinite, Hs) && isfinite(allowed) && issuccess(cholesky(Symmetric(Hs + allowed * I); check = false))) || throw(
+            failed(
+                stalled, "where the search stopped the sum of squares curves downward in some direction of the variables, " *
+                    "so the point is a maximum or a saddle, where a search can start and not move. Start from another model."
+            )
+        )
+    end
+    return θ
+end
+
+# Fit `parameters` to `quotes` with the weights and iteration limit of `method`, from `θ0` and from
+# each of `starts`, and return the fitted parameter vector: the certified minimum, or with
+# `certify = false` the `__price_fit` where the certificate declines. The solve runs on
+# `primal_quotes`; when `quotes`, the weights, or the parameters' fixed numbers carry a caller's dual
+# numbers, the vector carries the derivatives of the minimum. The solve holds its owner number until
+# it returns or throws.
+function __least_squares(parameters, θ0, quotes, primal_quotes, method, who; starts = ())
     owner = __lease_fit_owner()
     try
-        return __least_squares(Val(owner), parameters, θ0, quotes, primal_quotes, method.weights, method.maxiters, who)
+        return __least_squares(Val(owner), parameters, θ0, starts, quotes, primal_quotes, method.weights, method.maxiters, method.certify, who)
     finally
         __return_fit_owner(owner)
     end
 end
-function __least_squares(::Val{O}, parameters, θ0, quotes, primal_quotes, weights, maxiters, who) where {O}
+function __least_squares(::Val{O}, parameters, θ0, starts, quotes, primal_quotes, weights, maxiters, certify, who) where {O}
     outer = ForwardDiff.Tag(__FitTagKey{O, :outer}(), eltype(θ0))
     inner = ForwardDiff.Tag(__FitTagKey{O, :inner}(), eltype(θ0))  # created second, so it nests inside `outer`
     Own = Tuple{typeof(outer), typeof(inner)}
@@ -531,8 +691,33 @@ function __least_squares(::Val{O}, parameters, θ0, quotes, primal_quotes, weigh
     ]
     cfg = ForwardDiff.JacobianConfig(r, θ0, ForwardDiff.Chunk(θ0), inner)
     scaled(x) = scale === nothing ? x : scale .* x
-    searched = __levenberg_marquardt(r, θ0, cfg, __bounds(parameters), scaled(prices), scaled(floor), maxiters)
-    certificate = __certify_minimum(e, primal_weights, prices, floor, searched, outer, inner, maxiters)
+    bounds = __bounds(parameters)
+    searched = __search_starts(r, θ0, starts, cfg, bounds, scaled(prices), scaled(floor), maxiters)
+    budget = maxiters
+    # One start that is to be certified is searched as it always was. Otherwise the search that ended
+    # lowest goes on: among several starts none was given long enough to be judged, and a fit returned
+    # without the certificate is judged by how its search stopped.
+    if !(certify && isempty(starts))
+        budget = __LSQ_REFINE * maxiters
+        searched.stop === :step || (searched = __levenberg_marquardt(r, searched.θ, cfg, bounds, scaled(prices), scaled(floor), budget))
+    end
+    certificate = try
+        __certify_minimum(e, primal_weights, prices, floor, searched, outer, inner, budget, certify)
+    catch declined
+        (!certify && declined isa FitConvergenceError) || rethrow()
+        # Not a minimum the certificate accepts: the fit is where the search stopped, if that stands
+        # on the search's own evidence. A differentiated call makes the same checks, so that it
+        # throws what a plain call throws, and then has no derivatives to give.
+        θ = __price_fit(primal_parameters, primal_quotes, scale, primal_weights, Own, who, prices, floor, searched, outer, inner, budget)
+        __caller_dual_type(parameters, θ, quotes, weights) === nothing && return θ
+        throw(
+            FitConvergenceError(
+                declined.retcode,
+                "$who: this fit has no derivatives. Fit.LeastSquares(certify = false) returns it without the certificate " *
+                    "of a minimum that its derivatives rest on. The certificate: " * declined.msg
+            )
+        )
+    end
     return __implicit_least_squares(outer, inner, Own, parameters, primal_parameters, certificate, quotes, weights, who)
 end
 
@@ -548,15 +733,16 @@ function __included_quotes(quotes, method, who)
     all(x -> isfinite(x) && x >= 0, w) || throw(ArgumentError("$who: Fit.LeastSquares weights must be finite and non-negative"))
     all(>(0), w) && return qs, method
     rows = findall(i -> w[i] > 0 || __has_partials(weights[i]), eachindex(w))
-    return qs[rows], Fit.LeastSquares(; weights = [weights[i] for i in rows], maxiters = method.maxiters)
+    return qs[rows], Fit.LeastSquares(; weights = [weights[i] for i in rows], maxiters = method.maxiters, certify = method.certify)
 end
 
 # ── `fit` methods ──────────────────────────────────────────────────────────────────────
 
-# Any model with `variables`: their own values, strictly inside their intervals, from the model's (a
-# variable on a bound starts from the middle of its interval, as in a loss fit). The solve works in
+# Any model with `variables`: their own values, strictly inside their intervals, from each of `starts`
+# (a variable on a bound starts from the middle of its interval, as in a loss fit). The first start's
+# search wins a tie. Fields of the model that are not variables are `mod0`'s. The solve works in
 # Float64 at least, whatever the model's own number type: its tolerances assume that precision.
-function fit(mod0, quotes, method::Fit.LeastSquares; variables = default_variables(mod0))
+function fit(mod0, quotes, method::Fit.LeastSquares; variables = default_variables(mod0), starts = default_starts(mod0, variables))
     who = "fit($(nameof(typeof(mod0))), Fit.LeastSquares)"
     quotes, method = __included_quotes(quotes, method, who)
     model = AccessibleModel(mod0, variables)
@@ -565,11 +751,12 @@ function fit(mod0, quotes, method::Fit.LeastSquares; variables = default_variabl
     k === nothing || throw(ArgumentError("$who: variable $k is not given an interval (lower .. upper) to vary in, which Fit.LeastSquares requires"))
     at(u) = AccessibleModels.itransform(map(_ -> u, model.distributions), model)
     lower, middle, upper = at(0.0), at(0.5), at(1.0)
-    raw = map(__primal, AccessibleModels.raw_vec(model))
-    T = promote_type(Float64, eltype(raw), eltype(lower), eltype(upper))
-    x0 = T[lower[k] < raw[k] < upper[k] ? raw[k] : middle[k] for k in eachindex(raw)]
+    raws = [map(__primal, AccessibleModels.raw_vec(s === mod0 ? model : AccessibleModel(s, variables))) for s in starts]
+    isempty(raws) && throw(ArgumentError("$who: `starts` holds no model to start from"))
+    T = promote_type(Float64, map(eltype, raws)..., eltype(lower), eltype(upper))
+    xs = [T[lower[k] < raw[k] < upper[k] ? raw[k] : middle[k] for k in eachindex(raw)] for raw in raws]
     parameters = __Variables(model, collect(T, lower), collect(T, upper))
-    return parameters(__least_squares(parameters, x0, quotes, map(__primal_quote, quotes), method, who))
+    return parameters(__least_squares(parameters, xs[1], quotes, map(__primal_quote, quotes), method, who; starts = @view(xs[2:end])))
 end
 
 # A spline: one knot at the maturity of each quote that is part of the fit.

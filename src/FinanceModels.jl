@@ -54,7 +54,7 @@ export Fit, fit, FitConvergenceError
 export EIOPA
 
 # Public, not exported
-Compat.@compat public simulation_steps, simulation_times, default_variables, default_optimizer, closed_form
+Compat.@compat public simulation_steps, simulation_times, default_variables, default_starts, default_optimizer, closed_form
 
 include("EIOPA/EIOPA.jl")
 include("precompile.jl")
