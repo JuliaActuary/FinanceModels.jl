@@ -62,11 +62,43 @@ __check_fit_kink(p::__ForeignKnotRates, z, δ) = __check_fit_kink(p.knots, z, δ
 # (Not AccessibleModels' unit box, which the loss fit uses: a tolerance there is a fraction of the
 # interval, and a wide interval leaves a coordinate too few digits for the variable.)
 struct __Variables{P, B}
-    model::P   # AccessibleModels' description of the variables: their optics and intervals
+    model::P   # the variables' optics: AccessibleModels' description of them, or `__FieldOptics`
     lower::B
     upper::B
 end
-(p::__Variables)(x) = AccessibleModels.from_raw(x, p.model)
+(p::__Variables)(x) = __with_variables(p.model, x)
+__with_variables(m::AccessibleModel, x) = AccessibleModels.from_raw(x, m)
+
+# A model and the optics of its variables, when each optic is one field of the model or of a field of
+# it. The compiler then knows the number of variables and the type of the model they give, which it
+# does not for AccessibleModels' description: that is built from run-time values, so a solve on it
+# cannot be compiled ahead of time. The variables are set one after another, as AccessibleModels
+# sets them.
+struct __FieldOptics{M, O <: Tuple}
+    model::M
+    optics::O
+end
+@inline __set_fields(m, ::Tuple{}, x, k) = m
+@inline __set_fields(m, optics::Tuple, x, k) = __set_fields(Accessors.set(m, first(optics), x[k]), Base.tail(optics), x, k + 1)
+__with_variables(m::__FieldOptics, x) = __set_fields(m.model, m.optics, x, 1)
+
+__one_field(::Type{<:Accessors.PropertyLens}) = true
+__one_field(::Type{ComposedFunction{O, I}}) where {O, I} = __one_field(O) && __one_field(I)
+__one_field(::Type) = false
+__field_variable(::Pair{O, I}) where {O, I} = __one_field(O) && I <: IntervalSets.AbstractInterval
+__field_variable(_) = false
+__field_variables(::Tuple{}) = true
+__field_variables(variables::Tuple) = __field_variable(first(variables)) && __field_variables(Base.tail(variables))
+# Whether `variables` are each one field and an interval.
+__has_field_variables(variables::Tuple{Any, Vararg}) = __field_variables(variables)
+__has_field_variables(_) = false
+
+# The chunk size of the dual numbers that differentiate a solve's residuals. It is part of their
+# type, so it comes from the number of variables where the compiler knows that, and otherwise from
+# the length of the parameter vector. The two agree. (Asked of the parameters, or of the residuals
+# that hold them; any other function of the vector is differentiated at its length.)
+__chunk(_, θ) = ForwardDiff.Chunk(θ)
+__chunk(::__Variables{__FieldOptics{M, O}}, θ) where {M, O} = ForwardDiff.Chunk{ForwardDiff.pickchunksize(fieldcount(O))}()
 __map_parameters(f::F, p::__Variables) where {F} = p
 __parameter_duals(::__Variables) = ()
 __bounds(p::__Variables) = (p.lower, p.upper)
@@ -100,6 +132,8 @@ function (r::__Residuals{P, Q, S, Own})(θ::AbstractVector{X}) where {P, Q, S, O
     end
     return out
 end
+
+__chunk(r::__Residuals, θ) = __chunk(r.parameters, θ)
 
 __column_norms(J) = [norm(view(J, :, k)) for k in axes(J, 2)]
 
@@ -254,7 +288,7 @@ end
 # caller's dual type at the end.
 
 function __pricing_jacobian(e, x, inner)
-    cfg = ForwardDiff.JacobianConfig(e, x, ForwardDiff.Chunk(x), inner)
+    cfg = ForwardDiff.JacobianConfig(e, x, __chunk(e, x), inner)
     return ForwardDiff.jacobian(e, x, cfg, Val(false))
 end
 __least_squares_gradient(J, w, f) = J' * (w === nothing ? f : w .* f)
@@ -264,7 +298,7 @@ __least_squares_gradient(J, w, f) = J' * (w === nothing ? f : w .* f)
 # Hessian entry by Σ noiseᵢ |∂²PVᵢ/∂θⱼ∂θₖ|, with noiseᵢ = weight × price resolution.
 # Each outer lane seeds one parameter. Its partials give a column of H from the
 # gradient and the matching column of R from J, without storing a Hessian per quote.
-function __hessian(e, w, θ, outer, inner, noise, ::ForwardDiff.Chunk{N} = ForwardDiff.Chunk(θ)) where {N}
+function __hessian(e, w, θ, outer, inner, noise, ::ForwardDiff.Chunk{N} = __chunk(e, θ)) where {N}
     n = length(θ)
     H = similar(θ, n, n)
     R = similar(H)
@@ -307,7 +341,7 @@ function __hessian_factors(H)
     Hs = H ./ (d .* d')
     C = cholesky(Symmetric(Hs); check = false)
     issuccess(C) || return indefinite
-    κ = opnorm(Hs, 1) * opnorm(inv(C), 1)
+    κ = opnorm(Hs, 1) * opnorm(C \ Matrix{eltype(Hs)}(I, size(Hs)...), 1)
     κ <= 1.0e10 || return "the Hessian of the sum of squares is ill-conditioned (condition number $κ)"
     return C, d
 end
@@ -547,6 +581,7 @@ struct __Held{P, V}
 end
 (p::__Held)(x::AbstractVector) = p.parameters(map((h, at, v) -> h ? oftype(v, at) : v, p.held, p.θ, x))
 __switch_hint(p::__Held) = __switch_hint(p.parameters)
+__chunk(p::__Held, θ) = __chunk(p.parameters, θ)
 
 # The fit of `Fit.LeastSquares(certify = false)` where the certificate declines: the parameters where
 # the search stopped, returned on these conditions (a `FitConvergenceError` otherwise) and with no
@@ -611,7 +646,7 @@ function __price_fit(parameters, quotes, scale, w, ::Type{Own}, who, prices, flo
             )
         )
         all(held) && continue
-        cfg = ForwardDiff.JacobianConfig(current, θ, ForwardDiff.Chunk(θ), inner)
+        cfg = ForwardDiff.JacobianConfig(current, θ, __chunk(current.parameters, θ), inner)
         searched = __levenberg_marquardt(current, θ, cfg, bounds, scaled(prices), scaled(floor), budget)
         θ = map((h, at, v) -> h ? at : v, held, θ, searched.θ)
     end
@@ -653,6 +688,17 @@ function __price_fit(parameters, quotes, scale, w, ::Type{Own}, who, prices, flo
     return θ
 end
 
+# Whether a solve is closed: no dual number can reach it, and no code but this package's runs inside
+# it. The owner number keeps the dual numbers of a solve apart from those of a solve that runs inside
+# its pricing, and from a caller's that reach it through its data. Neither exists here: the numbers
+# of the model, the quotes and the weights are plain by their types, and pricing a cashflow on these
+# curves calls no code that could start another solve. Decided by dispatch, so the list is exact.
+__closed_solve(parameters, quotes, weights) = false
+__closed_solve(
+    ::__Variables{<:__FieldOptics{<:Union{Yield.NelsonSiegel{Float64}, Yield.NelsonSiegelSvensson{Float64}}, <:Tuple{Vararg{Accessors.PropertyLens}}}, Vector{Float64}},
+    ::Vector{Quote{Float64, Cashflow{Float64, Float64}}}, ::Nothing
+) = true
+
 # Fit `parameters` to `quotes` with the weights and iteration limit of `method`, from `θ0` and from
 # each of `starts`, and return the fitted parameter vector: the certified minimum, or with
 # `certify = false` the `__price_fit` where the certificate declines. The solve runs on
@@ -660,6 +706,10 @@ end
 # numbers, the vector carries the derivatives of the minimum. The solve holds its owner number until
 # it returns or throws.
 function __least_squares(parameters, θ0, quotes, primal_quotes, method, who; starts = ())
+    # A closed solve takes owner 0, which is never leased: its tags need not differ from those of a
+    # solve it overlaps with, and its dual numbers' types are then known to the compiler.
+    __closed_solve(parameters, quotes, method.weights) &&
+        return __least_squares(Val(0), parameters, θ0, starts, quotes, primal_quotes, method.weights, method.maxiters, method.certify, who)
     owner = __lease_fit_owner()
     try
         return __least_squares(Val(owner), parameters, θ0, starts, quotes, primal_quotes, method.weights, method.maxiters, method.certify, who)
@@ -689,7 +739,7 @@ function __least_squares(::Val{O}, parameters, θ0, starts, quotes, primal_quote
         max(iszero(p) ? abs(v) : zero(v), __cancellation_allowance(initial, q, p) / __LSQ_NEWTON)
             for (q, p, v) in zip(primal_quotes, prices, e(θ0))
     ]
-    cfg = ForwardDiff.JacobianConfig(r, θ0, ForwardDiff.Chunk(θ0), inner)
+    cfg = ForwardDiff.JacobianConfig(r, θ0, __chunk(primal_parameters, θ0), inner)
     scaled(x) = scale === nothing ? x : scale .* x
     bounds = __bounds(parameters)
     searched = __search_starts(r, θ0, starts, cfg, bounds, scaled(prices), scaled(floor), maxiters)
@@ -712,7 +762,7 @@ function __least_squares(::Val{O}, parameters, θ0, starts, quotes, primal_quote
         __caller_dual_type(parameters, θ, quotes, weights) === nothing && return θ
         throw(
             FitConvergenceError(
-                declined.retcode,
+                Optimization.SciMLBase.ReturnCode.Stalled,
                 "$who: this fit has no derivatives. Fit.LeastSquares(certify = false) returns it without the certificate " *
                     "of a minimum that its derivatives rest on. The certificate: " * declined.msg
             )
@@ -745,6 +795,42 @@ end
 function fit(mod0, quotes, method::Fit.LeastSquares; variables = default_variables(mod0), starts = default_starts(mod0, variables))
     who = "fit($(nameof(typeof(mod0))), Fit.LeastSquares)"
     quotes, method = __included_quotes(quotes, method, who)
+    isempty(starts) && throw(ArgumentError("$who: `starts` holds no model to start from"))
+    # (A branch for each description of the variables, so that each solve knows its own.)
+    if __has_field_variables(variables)
+        parameters, xs = __field_parameters(mod0, variables, starts)
+        return parameters(__least_squares(parameters, xs[1], quotes, map(__primal_quote, quotes), method, who; starts = @view(xs[2:end])))
+    else
+        parameters, xs = __accessible_parameters(mod0, variables, starts, who)
+        return parameters(__least_squares(parameters, xs[1], quotes, map(__primal_quote, quotes), method, who; starts = @view(xs[2:end])))
+    end
+end
+
+# A variable's value in a start: its own when strictly inside the interval, else the middle.
+__start_value(raw, lower, middle, upper) = lower < raw < upper ? raw : middle
+
+# The parameters and the starting vectors when each of `variables` is one field and an interval. An
+# interval's ends and middle are computed as AccessibleModels computes them (below), from its lower
+# end and its width, so that a fit does not depend on which description its variables get.
+function __field_parameters(mod0, variables, starts)
+    optics = map(first, variables)
+    ends = map(v -> promote(float(IntervalSets.leftendpoint(last(v))), float(IntervalSets.rightendpoint(last(v)))), variables)
+    own = map(o -> __primal(o(mod0)), optics)
+    T = promote_type(Float64, map(typeof, own)..., map(e -> typeof(first(e)), ends)...)
+    lower = collect(T, map(first, ends))
+    middle = collect(T, map(e -> e[1] + 0.5 * (e[2] - e[1]), ends))
+    upper = collect(T, map(e -> e[1] + 1.0 * (e[2] - e[1]), ends))
+    xs = [__start_vector(s, optics, lower, middle, upper) for s in starts]
+    return __Variables(__FieldOptics(mod0, optics), lower, upper), xs
+end
+# (A function of its own: the number type is then its parameter, where a closure would hold it as a
+# value that Julia 1.10 does not infer through.)
+__start_vector(start, optics, lower::Vector{T}, middle, upper) where {T} =
+    __start_value.(collect(T, map(o -> __primal(o(start)), optics)), lower, middle, upper)
+
+# The same for any other `variables` that AccessibleModels accepts: an optic that addresses several
+# values, or a distribution in place of an interval.
+function __accessible_parameters(mod0, variables, starts, who)
     model = AccessibleModel(mod0, variables)
     # A variable given a set of values rather than an interval would be fitted between them.
     k = findfirst(d -> !(d isa AccessibleModels.Distributions.ContinuousUnivariateDistribution), model.distributions)
@@ -752,11 +838,9 @@ function fit(mod0, quotes, method::Fit.LeastSquares; variables = default_variabl
     at(u) = AccessibleModels.itransform(map(_ -> u, model.distributions), model)
     lower, middle, upper = at(0.0), at(0.5), at(1.0)
     raws = [map(__primal, AccessibleModels.raw_vec(s === mod0 ? model : AccessibleModel(s, variables))) for s in starts]
-    isempty(raws) && throw(ArgumentError("$who: `starts` holds no model to start from"))
     T = promote_type(Float64, map(eltype, raws)..., eltype(lower), eltype(upper))
-    xs = [T[lower[k] < raw[k] < upper[k] ? raw[k] : middle[k] for k in eachindex(raw)] for raw in raws]
-    parameters = __Variables(model, collect(T, lower), collect(T, upper))
-    return parameters(__least_squares(parameters, xs[1], quotes, map(__primal_quote, quotes), method, who; starts = @view(xs[2:end])))
+    xs = [T[__start_value(raw[k], lower[k], middle[k], upper[k]) for k in eachindex(raw)] for raw in raws]
+    return __Variables(model, collect(T, lower), collect(T, upper)), xs
 end
 
 # A spline: one knot at the maturity of each quote that is part of the fit.
