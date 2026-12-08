@@ -43,6 +43,9 @@ Svensson cases (by 1.4 bp) and in none of the Nelson–Siegel ones.
   iterations, a variable on an end of its interval that the fit would move back inside, an end
   where the model has no prices, and a point where the sum of squares curves downward all throw a
   `FitConvergenceError`.
+- **Quotes that do not determine a variable** (a flat curve, whose decay times do nothing; fewer
+  quotes than variables) give a curve that reprices them, as the loss fit did.
+  `Fit.LeastSquares()` throws for them, as before.
 - **Derivatives.** A default fit of these two models can now be differentiated with ForwardDiff
   where it is a certified minimum (it threw an `ArgumentError` before). Where the certificate
   declines, the differentiated call throws a `FitConvergenceError` with the certificate's reason.

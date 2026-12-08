@@ -409,7 +409,7 @@ end
 #
 # The correction is a local estimate of the distance to the minimum, not a bound on it. Steps on the
 # way may not raise the sum of squares.
-function __certify_minimum(e, w, prices, floor, searched, outer, inner, maxiters)
+function __certify_minimum(e, w, prices, floor, searched, outer, inner, maxiters, strict = true)
     parameters, who = e.parameters, e.who
     θ = searched.θ
     stopped = searched.step > __LSQ_STEP && searched.iters >= maxiters
@@ -439,7 +439,9 @@ function __certify_minimum(e, w, prices, floor, searched, outer, inner, maxiters
             throw(failed("MonotoneConvex could not supply the second derivatives needed to certify this fit at the current knot rates", θ))
         end
         k = findfirst(iszero, diag(H))
-        k === nothing || throw(__undetermined(who, parameters, k))
+        # A variable that moves no price is the caller's to remove, unless the fit may be returned
+        # without the certificate: then it is one more minimum that the certificate declines.
+        k === nothing || throw(strict ? __undetermined(who, parameters, k) : failed("$(__parameter_name(parameters, k)) does not move any quote's price", θ))
         factors = __hessian_factors(H)
         factors isa String && throw(failed(factors, θ))
         C, d = factors
@@ -662,16 +664,21 @@ function __price_fit(parameters, quotes, scale, w, ::Type{Own}, who, prices, flo
     free = findall(!, held)
     if !isempty(free)
         e = __Residuals(parameters, quotes, nothing, Own, who)
-        H, _ = try
-            __hessian(e, w, θ, outer, inner, zeros(eltype(θ), length(quotes)))
+        # The Hessian is known to the rounding of the prices (`R`, as in the certificate). Curvature
+        # within that of zero is not downward: a variable that moves no price where the search stopped
+        # (the decay time of a flat Nelson–Siegel curve) has none, and its row of the Hessian is noise.
+        spacing = __price_spacing.(Ref(parameters(θ)), quotes, prices, __quote_size.(prices, e(θ)))
+        H, R = try
+            __hessian(e, w, θ, outer, inner, w === nothing ? spacing : w .* spacing)
         catch err
             Yield.__is_mc_kink_error(err) || rethrow()
             throw(failed(stalled, "MonotoneConvex could not supply the second derivatives needed to check this fit at the current knot rates"))
         end
-        H = H[free, free]
+        H, R = H[free, free], R[free, free]
         d = map(h -> iszero(h) ? one(h) : sqrt(abs(h)), diag(H))
         Hs = H ./ (d .* d')
-        (all(isfinite, Hs) && issuccess(cholesky(Symmetric(Hs + __LSQ_CURVATURE * I); check = false))) || throw(
+        allowed = __LSQ_CURVATURE + opnorm(R ./ (d .* d'), 1)
+        (all(isfinite, Hs) && isfinite(allowed) && issuccess(cholesky(Symmetric(Hs + allowed * I); check = false))) || throw(
             failed(
                 stalled, "where the search stopped the sum of squares curves downward in some direction of the variables, " *
                     "so the point is a maximum or a saddle, where a search can start and not move. Start from another model."
@@ -745,7 +752,7 @@ function __least_squares(::Val{O}, parameters, θ0, starts, quotes, primal_quote
         searched.stop === :step || (searched = __levenberg_marquardt(r, searched.θ, cfg, bounds, scaled(prices), scaled(floor), budget))
     end
     certificate = try
-        __certify_minimum(e, primal_weights, prices, floor, searched, outer, inner, budget)
+        __certify_minimum(e, primal_weights, prices, floor, searched, outer, inner, budget, certify)
     catch declined
         (!certify && declined isa FitConvergenceError) || rethrow()
         # Not a minimum the certificate accepts: the fit is where the search stopped, if that stands
