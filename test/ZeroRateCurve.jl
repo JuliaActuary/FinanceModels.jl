@@ -739,6 +739,25 @@ using ForwardDiff
         end
     end
 
+    @testset "spline descriptors print their construction call" begin
+        for (spline, text) in (
+                (Spline.Linear(), "Spline.PolynomialSpline(1)"), (Spline.Quadratic(), "Spline.PolynomialSpline(2)"),
+                (Spline.Cubic(), "Spline.PolynomialSpline(3)"), (Spline.BSpline(2), "Spline.BSpline(2)"),
+                (Spline.ConstantForward(), "Spline.ConstantForward()"), (Spline.PCHIP(), "Spline.PCHIP()"),
+                (Spline.Akima(), "Spline.Akima()"), (Spline.MonotoneConvex(), "Spline.MonotoneConvex()"),
+            )
+            @test repr(spline) == string(spline) == text
+            @test Core.eval(@__MODULE__, Meta.parse(text)) == spline
+        end
+        # in a curve's construction call, and in the label of a construction or fit error
+        @test repr(ZeroRateCurve([0.02, 0.03], [1.0, 2.0], Spline.Linear())) ==
+            "ZeroRateCurve([0.02, 0.03], [1.0, 2.0], Spline.PolynomialSpline(1); extrapolation = :flat_forward)"
+        @test_throws "ZeroRateCurve: Spline.PCHIP() requires at least 3 knots" ZeroRateCurve([0.02, 0.03], [1.0, 2.0], Spline.PCHIP())
+        @test_throws "fit(Spline.PolynomialSpline(1), Bootstrap): tenors must be strictly increasing" fit(
+            Spline.Linear(), ZCBYield.([0.02, 0.03], [1.0, 1.0]), Fit.Bootstrap()
+        )
+    end
+
     @testset "one monotone convex selector (#272)" begin
         # `Spline.MonotoneConvex()` is the only selector: construction and every fit route
         # through it to the native curve; the former `Yield.MonotoneConvex()` placeholder is gone.

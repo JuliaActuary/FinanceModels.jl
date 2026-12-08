@@ -142,7 +142,9 @@ function __implicit_knot_curve(curve, quotes, primal_quotes, extrapolation)
     # policy are the only places they can enter.
     dual_curve = extrapolation === curve.extrapolation ? curve : rebuild(Yield.knot_rates(curve), extrapolation)
     Rd = residuals(dual_curve, quotes)
-    D = __common_dual_type((Rd..., __extrapolation_dual(extrapolation)...))
+    # (iterated, not splatted into one tuple: the length of a tuple built from a vector is known
+    # only at run time, and WasmCodegen.jl does not compile a vector splatted beside a tuple)
+    D = __common_dual_type(Iterators.flatten((Rd, __extrapolation_dual(extrapolation))))
     D === nothing && return curve
 
     # One knot per quote: a spline fit's knots are the quote maturities (duplicates rejected). A

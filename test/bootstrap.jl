@@ -90,3 +90,22 @@ end
     # when both searches fail, the bracketed search's error surfaces
     @test_throws ArgumentError solve(x -> x^2 + 1, 1.0, (-1.0, 1.0))
 end
+
+@testset "a bootstrap's curve has one type" begin
+    # A bootstrapped interpolation is linear whatever the number of quotes, so the fit does not
+    # read it from a runtime value (a polynomial spline's order is a field): the result is inferred
+    # as one concrete type. Read from the order, it was a union of the linear, quadratic and cubic
+    # curve types, and each step's solve was a call resolved at run time, which a compiler without
+    # a runtime (`juliac --trim`) cannot compile.
+    zs = [0.03, 0.035, 0.04, 0.042]
+    for qs in (ZCBYield.(zs, 1:4), ParYield.(zs, [1.0, 2.0, 3.0, 5.0]), CMTYield.(zs, [0.5, 1.0, 3.0, 5.0]))
+        for spline in (Spline.Linear(), Spline.BSpline(1), Spline.ConstantForward())
+            c = @inferred fit(spline, qs, Fit.Bootstrap())
+            # the curve that public construction builds from the solved knots
+            built = ZeroRateCurve(knot_rates(c), knot_tenors(c), spline)
+            @test c == built && typeof(c) == typeof(built)
+            flat = @inferred fit(spline, qs, Fit.Bootstrap(); extrapolation = :flat_zero)
+            @test flat == ZeroRateCurve(knot_rates(c), knot_tenors(c), spline; extrapolation = :flat_zero)
+        end
+    end
+end
