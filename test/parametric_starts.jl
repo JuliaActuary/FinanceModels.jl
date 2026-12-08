@@ -19,6 +19,18 @@ end
 FinanceCore.discount(m::Hill, t) = exp(-t * (0.05 + m.x^2))
 FinanceModels.default_variables(::Hill) = (@optic(_.x) => -2.0 .. 2.0,)
 
+# A curve that adds its one variable to a Nelson–Siegel curve it fits, each time it prices, to
+# quotes that hold no dual number: a solve that runs inside another solve's pricing.
+struct OverFitted{T} <: FinanceModels.Yield.AbstractYieldModel
+    spread::T
+end
+const OVER_FITTED_QUOTES = [Quote(exp(-t * (0.03 + 0.001 * t)), Cashflow(1.0, t)) for t in (1.0, 2.0, 5.0, 10.0, 20.0)]
+function FinanceCore.discount(m::OverFitted, t)
+    base = fit(Yield.NelsonSiegel(), OVER_FITTED_QUOTES)
+    return discount(base, t) * exp(-t * m.spread)
+end
+FinanceModels.default_variables(::OverFitted) = (@optic(_.spread) => -1.0 .. 1.0,)
+
 @testset "parametric fits from several starts" begin
     times = [1 / 12, 0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0, 15.0, 20.0, 30.0]
     zeros_of(m, noise = zeros(length(times))) = [Quote(discount(m, t) * exp(-e * t), Cashflow(1.0, t)) for (t, e) in zip(times, noise)]
@@ -206,5 +218,41 @@ FinanceModels.default_variables(::Hill) = (@optic(_.x) => -2.0 .. 2.0,)
         qs = zeros_of(svensson_curves[1])
         @test_throws "did not converge within 10 iterations" fit(nss0, qs, Fit.LeastSquares(certify = false, maxiters = 1))
         @test_throws "did not converge within 10 iterations" fit(nss0, qs, Fit.LeastSquares(maxiters = 1))
+    end
+
+    @testset "variables that are fields: known to the compiler" begin
+        Uniform = FinanceModels.AccessibleModels.Distributions.Uniform
+        as_distributions(variables) = map(v -> first(v) => Uniform(minimum(last(v)), maximum(last(v))), variables)
+        capped = map(v -> first(v) == @optic(_.β₀) ? first(v) => -10.0 .. 0.03 : v, FinanceModels.default_variables(ns0))
+        # A distribution in place of an interval takes the description of the variables that
+        # AccessibleModels builds. The fit is the same to the last bit, certified or not.
+        cases = (
+            (nss0, zeros_of(svensson_curves[1]), FinanceModels.default_variables(nss0)),
+            (nss0, bonds_of(svensson_curves[3]), FinanceModels.default_variables(nss0)),
+            (ns0, zeros_of(siegel_curves[2]), FinanceModels.default_variables(ns0)),
+            (ns0, zeros_of(siegel_curves[1]), capped),
+            (Yield.Constant(0.03), zeros_of(siegel_curves[1]), FinanceModels.default_variables(Yield.Constant(0.03))),
+        )
+        for (model, qs, variables) in cases
+            @test FinanceModels.__has_field_variables(variables)
+            @test !FinanceModels.__has_field_variables(as_distributions(variables))
+            loose = Fit.LeastSquares(certify = false)
+            starts = FinanceModels.default_starts(model, variables)
+            @test fit(model, qs, loose; variables) == fit(model, qs, loose; variables = as_distributions(variables), starts)
+        end
+        # The default fits to zero-coupon quotes are inferred, which a fit through AccessibleModels'
+        # description or with a leased owner number is not.
+        qs = zeros_of(svensson_curves[1])
+        @test (@inferred fit(nss0, qs)) isa Yield.NelsonSiegelSvensson{Float64}
+        @test (@inferred fit(ns0, qs)) isa Yield.NelsonSiegel{Float64}
+        @test (@inferred FinanceModels.default_starts(nss0)) isa Vector{Yield.NelsonSiegelSvensson{Float64}}
+
+        # Those fits take owner number 0 without a lease. Inside the pricing of another solve, and
+        # of that solve's derivatives, their dual numbers stay apart from its own.
+        base = fit(ns0, OVER_FITTED_QUOTES)
+        spread_quotes = [Quote(discount(base, t) * exp(-0.01 * t), Cashflow(1.0, t)) for t in (1.0, 3.0, 7.0)]
+        @test fit(OverFitted(0.0), spread_quotes, Fit.LeastSquares()).spread ≈ 0.01 atol = 1.0e-10
+        bumped(x) = [Quote(q.price * exp(-x * q.instrument.time), q.instrument) for q in spread_quotes]
+        @test ForwardDiff.derivative(x -> fit(OverFitted(0.0), bumped(x), Fit.LeastSquares()).spread, 0.0) ≈ 1.0 rtol = 1.0e-8
     end
 end

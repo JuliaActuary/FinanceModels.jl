@@ -334,13 +334,13 @@ default_starts(model, variables = default_variables(model)) = (model,)
 __variable_optic(v::Base.Pair) = v.first
 __variable_optic(v::Tuple) = only(v)
 __variable_optic(v) = v
-# The interval of the variable that `optic` addresses, or `nothing` when it is not a variable.
-function __variable_interval(variables, optic)
-    for v in variables
-        __variable_optic(v) == optic && return v isa Base.Pair ? v.second : -Inf .. Inf
-    end
-    return nothing
-end
+__variable_range(v::Base.Pair) = v.second
+__variable_range(v) = -Inf .. Inf
+# The interval of the variable that `optic` addresses, or `nothing` when it is not a variable. (Over
+# the tuple by recursion, which keeps each variable's type known to the compiler.)
+__variable_interval(::Tuple{}, optic) = nothing
+__variable_interval(variables::Tuple, optic) = __variable_optic(first(variables)) == optic ?
+    __variable_range(first(variables)) : __variable_interval(Base.tail(variables), optic)
 __strictly_inside(interval, x) = minimum(interval) < x < maximum(interval)
 # A coefficient of an added start: zero when it is a variable whose interval holds zero.
 function __start_coefficient(variables, optic, x)
@@ -351,7 +351,7 @@ end
 # the decay time is not a variable.
 function __start_decays(variables, optic, own, grid)
     interval = __variable_interval(variables, optic)
-    return interval === nothing ? (own,) : filter(t -> __strictly_inside(interval, t), grid)
+    return interval === nothing ? [own] : [oftype(own, t) for t in grid if __strictly_inside(interval, t)]
 end
 
 const __NSS_DECAY_STARTS = (0.3, 0.7, 1.5, 3.0, 6.0, 12.0, 25.0)
@@ -369,7 +369,7 @@ function default_starts(m::Yield.NelsonSiegelSvensson, variables = default_varia
     β₃ = __start_coefficient(variables, @optic(_.β₃), m.β₃)
     for τ₁ in τ₁s, τ₂ in τ₂s
         all(swept) && τ₁ >= τ₂ && continue
-        start = Yield.NelsonSiegelSvensson(oftype(m.τ₁, τ₁), oftype(m.τ₂, τ₂), β₀, β₁, β₂, β₃)
+        start = Yield.NelsonSiegelSvensson(τ₁, τ₂, β₀, β₁, β₂, β₃)
         start in starts || push!(starts, start)
     end
     return starts
@@ -382,7 +382,7 @@ function default_starts(m::Yield.NelsonSiegel, variables = default_variables(m))
     β₁ = __start_coefficient(variables, @optic(_.β₁), m.β₁)
     β₂ = __start_coefficient(variables, @optic(_.β₂), m.β₂)
     for τ₁ in __start_decays(variables, @optic(_.τ₁), m.τ₁, __NS_DECAY_STARTS)
-        start = Yield.NelsonSiegel(oftype(m.τ₁, τ₁), β₀, β₁, β₂)
+        start = Yield.NelsonSiegel(τ₁, β₀, β₁, β₂)
         start in starts || push!(starts, start)
     end
     return starts

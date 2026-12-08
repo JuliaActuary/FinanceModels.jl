@@ -300,7 +300,9 @@ __mc_kink_error(why) = ArgumentError(
 )
 # Whether `err` is that refusal, for a caller that knows more about how it came to stand on a kink
 # (a least-squares fit's certificate).
-__is_mc_kink_error(err) = err isa ArgumentError && startswith(err.msg, __MC_KINK_ERROR)
+# (`ArgumentError`'s message is an `AbstractString` field: the check on its type keeps the call to
+# `startswith` one the compiler can resolve.)
+__is_mc_kink_error(err) = err isa ArgumentError && (msg = err.msg; msg isa String && startswith(msg, __MC_KINK_ERROR))
 
 """
     __g(x, f⁻, f, fᵈ)

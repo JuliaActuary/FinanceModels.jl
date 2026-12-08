@@ -50,6 +50,36 @@ Svensson cases (by 1.4 bp) and in none of the Nelson–Siegel ones.
   method, selects the loss fit as before, with the same results. `Yield.CairnsPritchard` and every
   other model keep their defaults.
 
+### Nelson–Siegel and Svensson fits compile ahead of time
+
+`fit(Yield.NelsonSiegel(), quotes)` and `fit(Yield.NelsonSiegelSvensson(), quotes)` on zero-coupon
+quotes (`ZCBYield`, `ZCBPrice`) can be compiled by a compiler without a runtime. WasmCodegen.jl
+compiles the two fits to a 487 KB WebAssembly module; in Node 25 a Nelson–Siegel fit of twelve
+quotes takes 0.3 ms and a Svensson fit 10 ms, and over 48 edits of the quotes the module's fits
+agree with native Julia's to 1e-14 for Nelson–Siegel, to 3e-15 for the Svensson fits that are
+certified minima (39 of the 48), and to 6e-10 in a fitted zero rate for those that are not: a search
+that stops where the sum of squares has gone flat stops at a slightly different point under another
+arithmetic library. What changed (fits are the same, but for the last item):
+
+- **The variables' description.** A `Fit.LeastSquares` fit built its parameters through
+  AccessibleModels, whose description of them is not known to the compiler. When each of
+  `variables` is a field of the model (or of a field of it) and an interval, as every
+  `default_variables` is, the fit now sets the fields itself. Other `variables` (an optic that
+  addresses several values, a distribution) go through AccessibleModels as before. The two give
+  the same fit to the last bit.
+- **The chunk size** of the solve's dual numbers comes from the number of variables, where it was
+  read from the length of a vector.
+- **The owner number.** A solve leases a number that keeps its dual numbers apart from those of a
+  solve it overlaps with, and dispatches on it at run time. A Nelson–Siegel or Svensson fit in
+  Float64 to Float64 zero-coupon quotes without weights takes the number 0 with no lease: no dual
+  number can reach it and nothing inside it can start another solve. Fits to other contracts keep
+  the lease, and so are not compiled ahead of time.
+- **The condition number** of the certificate's Hessian solves the factor against the identity
+  where it called `inv` on it (LAPACK's `potri`, which WasmCodegen's runtime does not have). A
+  condition number within rounding of the limit of `1e10` can fall on the other side of it.
+
+`juliac --trim=safe` still cannot compile a program that loads FinanceModels (see v7.4.1).
+
 ## v7.4.1
 
 ### Bootstrap fits compile ahead of time, and return one curve type
