@@ -196,6 +196,26 @@ FinanceModels.default_variables(::Hill) = (@optic(_.x) => -2.0 .. 2.0,)
             x -> discount(fit(ns0, [Quote(q.price + x, q.instrument) for q in qs]; variables = capped), 3.0), 0.0
         )
 
+        # Quotes from a flat curve leave the decay times with nothing to do: no curvature in them,
+        # which is not curvature downward. The same for a second hump that the quotes do not have.
+        flat = [Quote(exp(-0.03 * t), Cashflow(1.0, t)) for t in times]
+        for model in (ns0, nss0)
+            flat_fit = fit(model, flat)
+            @test rms_bp(flat_fit, flat) < 1.0e-6
+            @test flat_fit.β₀ ≈ 0.03 atol = 1.0e-9
+        end
+        @test rms_bp(fit(nss0, qs), qs) < 1.0e-6   # a Nelson–Siegel curve, fitted by Svensson's
+        # Fewer quotes than variables: a curve that reprices them.
+        for few in (flat[[4]], flat[[4, 9]]), model in (ns0, nss0)
+            @test rms_bp(fit(model, few), few) < 1.0e-6
+        end
+        # A start that is the flat curve itself: its decay time moves no price at all. The strict
+        # fit asks for the variable to be removed; this one returns the start.
+        flat_start = Yield.NelsonSiegel(1.0, 0.03, 0.0, 0.0)
+        @test fit(flat_start, flat; starts = (flat_start,)) == flat_start
+        @test_throws "does not move any quote's price" fit(flat_start, flat, Fit.LeastSquares(); starts = (flat_start,))
+        @test_throws ArgumentError fit(flat_start, flat, Fit.LeastSquares(); starts = (flat_start,))
+
         # A search that starts on a maximum does not move: its step is zero. That is not a fit.
         hill = [Quote(exp(-0.09 * t), Cashflow(1.0, t)) for t in (1.0, 2.0, 5.0)]
         @test_throws "not positive definite" fit(Hill(0.0), hill, Fit.LeastSquares())

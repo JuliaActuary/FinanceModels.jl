@@ -164,8 +164,8 @@ module Fit
       a maximum or a saddle does not move, and that is not a fit.
 
     The fit has derivatives where it is the certified minimum. Differentiating a fit that the
-    certificate declines throws a [`FitConvergenceError`](@ref) that carries the certificate's
-    reason; the plain call is unaffected.
+    certificate declines throws a [`FitConvergenceError`](@ref FinanceModels.FitConvergenceError)
+    with the certificate's reason; the plain call is unaffected.
 
     The minimum is a local one, and need not be the best fit of all parameters. `optimizer` and
     `solve_kwargs` belong to [`Fit.Loss`](@ref FinanceModels.Fit.Loss) and are not accepted. The
