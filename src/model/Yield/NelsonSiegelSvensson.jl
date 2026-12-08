@@ -139,7 +139,7 @@ Nelson-Siegel-Svensson Cons:
 
 - Unusual Curves: NSS makes some assumptions about the shape of the yield curve (e.g. generally has a hump in short to medium term maturities). It might not be the best choice for fitting unusual curves.
 - Arbitrage Opportunities: The NSS model does not guarantee absence of arbitrage opportunities. More sophisticated models, like the ones based on no-arbitrage conditions, might provide better pricing accuracy in some contexts.
-- Sensitivity: Similar inputs may produce different parameters due to the highly convex, non-linear region to solve for the parameters. Entities like the ECB will partially mitigate this by using the prior business day's parameters as the starting point for the current day's yield curve.
+- Sensitivity: Similar inputs may produce different parameters: the fit has several local minima in the decay times, and noisy quotes often do not settle the two humps apart. `fit` searches from a spread of decay times (see [`FinanceModels.default_starts`](@ref)) and returns the best price fit found. Entities like the ECB partially mitigate the sensitivity by using the prior business day's parameters as the starting point for the current day's yield curve: `fit(yesterday, quotes; starts = (yesterday,))`.
 
 ## References
 - https://onriskandreturn.com/2019/12/01/nelson-siegel-yield-curve-model/

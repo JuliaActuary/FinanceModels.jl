@@ -60,7 +60,7 @@ module Fit
     end
 
     """
-        Fit.LeastSquares(; weights = nothing, maxiters = 200)
+        Fit.LeastSquares(; weights = nothing, maxiters = 200, certify = true)
 
     Fit a model by weighted least squares: the parameters that minimize
 
@@ -131,6 +131,42 @@ module Fit
     spacings at the size of the larger discounted leg. For a par outright the relative
     tolerance based on its starting or current value can give a larger allowance.
 
+    ## Several starts
+
+    A fit of a model with `variables` takes `starts`, the models whose variables the search starts
+    from: `fit(model, quotes, Fit.LeastSquares(); starts = default_starts(model, variables))`. Each is
+    searched for `maxiters` iterations, and the search that ended on the lowest sum of squares, the
+    first of equals, goes on for up to ten times `maxiters` more. For most models the default is the
+    model itself; for `Yield.NelsonSiegel` and `Yield.NelsonSiegelSvensson`, whose sum of squares
+    has several valleys in the decay times, it is the model and a spread of decay times (see
+    [`default_starts`](@ref FinanceModels.default_starts)). Fields that are not variables are the
+    fitted model's own, whatever a start holds there.
+
+    ## Without the certificate: `certify = false`
+
+    `Fit.LeastSquares(certify = false)` returns the certified minimum where there is one, the same
+    model as `Fit.LeastSquares()`, and otherwise the model where the search stopped, on the search's
+    own evidence. It is what `fit(model, quotes)` uses for `Yield.NelsonSiegel` and
+    `Yield.NelsonSiegelSvensson`, whose best fit to noisy quotes is often one the certificate
+    declines: a coefficient on the end of its interval, or parameters that the quotes determine only
+    together. Such a model is the best price fit found; nothing is claimed about how well the
+    quotes determine its parameters, or about its rates beyond the quoted maturities. It is
+    returned when:
+
+    - the search stopped of itself: a further Gauss–Newton step moves no price by more than `1e-12`
+      of its size, or the sum of squares has stopped changing. A search that used up its
+      iterations (ten times `maxiters` after the first `maxiters`) throws;
+    - a variable that the search took to an end of its interval can be held on that end, with the
+      other variables fitted again, without the sum of squares falling on moving it back inside.
+      The model is returned with the variable on that end. An end where the model has no finite
+      prices (a decay time of zero) throws;
+    - the sum of squares does not curve downward where the search stopped. A search that starts on
+      a maximum or a saddle does not move, and that is not a fit.
+
+    The fit has derivatives where it is the certified minimum. Differentiating a fit that the
+    certificate declines throws a [`FitConvergenceError`](@ref) that carries the certificate's
+    reason; the plain call is unaffected.
+
     The minimum is a local one, and need not be the best fit of all parameters. `optimizer` and
     `solve_kwargs` belong to [`Fit.Loss`](@ref FinanceModels.Fit.Loss) and are not accepted. The
     solve works in `Float64` at least: a model of `Float32` numbers is returned with `Float64`
@@ -157,8 +193,10 @@ module Fit
     struct LeastSquares{W} <: FitMethod
         weights::W
         maxiters::Int
+        certify::Bool
         # Constructed by keyword only, so that options can be added without changing existing calls.
-        LeastSquares(; weights = nothing, maxiters::Integer = 200) = new{typeof(weights)}(weights, maxiters)
+        LeastSquares(; weights = nothing, maxiters::Integer = 200, certify::Bool = true) =
+            new{typeof(weights)}(weights, maxiters, certify)
     end
 
 
@@ -257,6 +295,98 @@ default_optimizer(m::T) where {T <: Spline.SplineCurve} = OptimizationOptimJL.Ne
 default_optimizer(::Spline.MonotoneConvex) = OptimizationOptimJL.LBFGS()
 
 __default_loss(m) = Fit.Loss(x -> x^2)
+
+"""
+    default_starts(model, variables = default_variables(model))
+
+The models a [`Fit.LeastSquares`](@ref FinanceModels.Fit.LeastSquares) fit of `model` starts its
+search from when `fit` is not given `starts`: `(model,)` for most models. The fit searches from
+each, and goes on from the search that ended on the lowest sum of squares, the first of equals.
+
+`Yield.NelsonSiegel` and `Yield.NelsonSiegelSvensson` have more, because their sum of squares has
+several valleys in the decay times and a single search ends in the one nearest its start:
+
+- `Yield.NelsonSiegelSvensson`: `model`, then one start for each pair `τ₁ < τ₂` of the decay times
+  0.3, 0.7, 1.5, 3, 6, 12 and 25 (21 pairs);
+- `Yield.NelsonSiegel`: `model`, then one start for each of the decay times 0.5, 2 and 8.
+
+In the added starts the `β` coefficients that are variables are zero, and every field that is not a
+variable is `model`'s. A decay time that is not a variable stays `model`'s, and the other is swept
+alone; a decay time outside its interval in `variables` is left out. With no decay time among the
+variables the model is the only start: the fit is then linear in the coefficients.
+
+A start supplies the starting values of the variables. To search from one model only, which keeps a
+daily refit nearer the previous day's curve:
+
+```julia
+fit(yesterday, quotes; starts = (yesterday,))
+```
+
+To give a custom model several starts:
+
+```julia
+FinanceModels.default_starts(m::MyModel, variables = FinanceModels.default_variables(m)) =
+    (m, MyModel(1.0, 0.0), MyModel(10.0, 0.0))
+```
+"""
+default_starts(model, variables = default_variables(model)) = (model,)
+
+__variable_optic(v::Base.Pair) = v.first
+__variable_optic(v::Tuple) = only(v)
+__variable_optic(v) = v
+# The interval of the variable that `optic` addresses, or `nothing` when it is not a variable.
+function __variable_interval(variables, optic)
+    for v in variables
+        __variable_optic(v) == optic && return v isa Base.Pair ? v.second : -Inf .. Inf
+    end
+    return nothing
+end
+__strictly_inside(interval, x) = minimum(interval) < x < maximum(interval)
+# A coefficient of an added start: zero when it is a variable whose interval holds zero.
+function __start_coefficient(variables, optic, x)
+    interval = __variable_interval(variables, optic)
+    return interval !== nothing && __strictly_inside(interval, zero(x)) ? zero(x) : x
+end
+# The decay times an added start may take: the grid's inside the interval, or the model's own when
+# the decay time is not a variable.
+function __start_decays(variables, optic, own, grid)
+    interval = __variable_interval(variables, optic)
+    return interval === nothing ? (own,) : filter(t -> __strictly_inside(interval, t), grid)
+end
+
+const __NSS_DECAY_STARTS = (0.3, 0.7, 1.5, 3.0, 6.0, 12.0, 25.0)
+const __NS_DECAY_STARTS = (0.5, 2.0, 8.0)
+
+function default_starts(m::Yield.NelsonSiegelSvensson, variables = default_variables(m))
+    τ₁s = __start_decays(variables, @optic(_.τ₁), m.τ₁, __NSS_DECAY_STARTS)
+    τ₂s = __start_decays(variables, @optic(_.τ₂), m.τ₂, __NSS_DECAY_STARTS)
+    swept = (__variable_interval(variables, @optic(_.τ₁)) !== nothing, __variable_interval(variables, @optic(_.τ₂)) !== nothing)
+    starts = [m]
+    any(swept) || return starts   # the coefficients alone: one minimum
+    β₀ = __start_coefficient(variables, @optic(_.β₀), m.β₀)
+    β₁ = __start_coefficient(variables, @optic(_.β₁), m.β₁)
+    β₂ = __start_coefficient(variables, @optic(_.β₂), m.β₂)
+    β₃ = __start_coefficient(variables, @optic(_.β₃), m.β₃)
+    for τ₁ in τ₁s, τ₂ in τ₂s
+        all(swept) && τ₁ >= τ₂ && continue
+        start = Yield.NelsonSiegelSvensson(oftype(m.τ₁, τ₁), oftype(m.τ₂, τ₂), β₀, β₁, β₂, β₃)
+        start in starts || push!(starts, start)
+    end
+    return starts
+end
+
+function default_starts(m::Yield.NelsonSiegel, variables = default_variables(m))
+    starts = [m]
+    __variable_interval(variables, @optic(_.τ₁)) === nothing && return starts
+    β₀ = __start_coefficient(variables, @optic(_.β₀), m.β₀)
+    β₁ = __start_coefficient(variables, @optic(_.β₁), m.β₁)
+    β₂ = __start_coefficient(variables, @optic(_.β₂), m.β₂)
+    for τ₁ in __start_decays(variables, @optic(_.τ₁), m.τ₁, __NS_DECAY_STARTS)
+        start = Yield.NelsonSiegel(oftype(m.τ₁, τ₁), β₀, β₁, β₂)
+        start in starts || push!(starts, start)
+    end
+    return starts
+end
 
 # The AD backend of one solve. `SecondOrder` serves both first-order optimizers (LBFGS/Fminbox use
 # the gradient, via the inner backend) and second-order ones (Newton/IPNewton use the Hessian), so
@@ -368,6 +498,7 @@ Fit a model to a collection of quotes using a loss function and optimization met
   - [`Fit.LeastSquares()`](@ref FinanceModels.Fit.LeastSquares) minimizes the (weighted) squared pricing residuals of any model with a solver of its own, which certifies the minimum it returns. It takes `variables` (or, for a spline, `extrapolation`), not `optimizer` or `solve_kwargs`.
 - `variables=default_variables(model)`: The variables to optimize over. This is a tuple of optic => interval pairs specifying which parameters of the model can vary. See extended help for more. Spline and knot-curve fits vary the knot rates and do not take `variables`.
 - `optimizer=default_optimizer(model)`: The optimization algorithm to use. The default optimization for a given model is `LBFGS()` from Optim.jl (via OptimizationOptimJL), a quasi-Newton method with automatic differentiation via ForwardDiff. See extended help for more on customizing the solver.
+- `starts=default_starts(model, variables)`: For a `Fit.LeastSquares` fit of a model with `variables`, the models to start the search from (see [`default_starts`](@ref FinanceModels.default_starts)).
 - `solve_kwargs=(;)`: Keyword arguments passed to `Optimization.solve` with the optimizer, such as
   `(; maxiters = 10_000, abstol = 1e-12)` or Optim.jl's `g_tol`. Use them to tighten a loss fit.
 - `extrapolation=:flat_forward`: For `Spline.SplineCurve` fits (including
@@ -388,6 +519,14 @@ less than the number of knots (see
 with two quotes returns a linear curve.
 
 The optimization routine will then attempt to modify parameters of `model` to best fit the quoted prices of the contracts underlying the `quotes` by calling `present_value(model,contract)`. The optimization will minimize the loss function specified within `Fit.Loss(...)`. 
+
+`Yield.NelsonSiegel` and `Yield.NelsonSiegelSvensson` are the exception: without a method,
+`fit(model, quotes)` is `fit(model, quotes, Fit.LeastSquares(certify = false))`, a least-squares
+fit searched from several starting decay times. One bounded quasi-Newton search from the model
+ended in a poor valley of the decay times for most quotes. To start from the given model only, as
+for a daily refit that should stay near the previous day's curve, pass
+`starts = (model,)`. Passing `optimizer` or `solve_kwargs`, or `Fit.Loss(x -> x^2)` as the method,
+selects the loss fit as before.
 
 Different types of quotes are appropriate for different kinds of models. For example, if you try to value a set of equity `Option.EuroCall`s with a `Yield.Constant`, you will get an error because the `present_value(m<:Yield.Constant,o<:Option.EuroCall)` is not defined.
 
@@ -537,6 +676,30 @@ function fit(
         )
     )
 
+end
+
+# Nelson–Siegel and Svensson curves are fitted by least squares from several starts
+# (`default_starts`): the loss fit's single bounded quasi-Newton search ended in a poor valley of the
+# decay times for most quotes. `optimizer` or `solve_kwargs` ask for the loss fit, as they always
+# have.
+function fit(
+        mod0::Union{Yield.NelsonSiegel, Yield.NelsonSiegelSvensson}, quotes;
+        variables = default_variables(mod0), starts = nothing, optimizer = nothing, solve_kwargs = nothing
+    )
+    if optimizer === nothing && solve_kwargs === nothing
+        starts = something(starts, default_starts(mod0, variables))
+        return fit(mod0, quotes, Fit.LeastSquares(; certify = false); variables, starts)
+    end
+    starts === nothing || throw(
+        ArgumentError(
+            "fit($(nameof(typeof(mod0)))): `starts` belongs to a Fit.LeastSquares fit, and `optimizer` or `solve_kwargs` " *
+                "to a Fit.Loss fit. Give one or the other."
+        )
+    )
+    return fit(
+        mod0, quotes, __default_loss(mod0); variables,
+        optimizer = something(optimizer, default_optimizer(mod0)), solve_kwargs = something(solve_kwargs, (;))
+    )
 end
 
 # Flat knot rates are singular under ForwardDiff for interpolants whose slope formula

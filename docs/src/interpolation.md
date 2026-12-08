@@ -166,16 +166,22 @@ bbb = fit(c0, bond_quotes, Fit.LeastSquares(weights = w))
 ```
 
 `Fit.LeastSquares` also fits parametric models with `variables` when ForwardDiff can
-differentiate the contract prices twice. For a Nelson–Siegel curve, start the level near
-the yields in the portfolio. Here the starting curve is flat at 5%.
+differentiate the contract prices twice. A Nelson–Siegel or Svensson fit searches from the given
+model and from a spread of decay times, since its sum of squares has several valleys in them
+(see [`FinanceModels.default_starts`](@ref)):
 
 ```julia
-start = Yield.NelsonSiegel(1.0, 0.05, 0.0, 0.0)
-ns = fit(start, bond_quotes, Fit.LeastSquares())
+ns = fit(Yield.NelsonSiegel(), bond_quotes, Fit.LeastSquares())
 ```
 
-For daily Nelson–Siegel fits, you can pass the previous day's fitted model as the starting
-curve. The default fitting method is `Fit.Loss(x -> x^2)`.
+Without a method, `fit(Yield.NelsonSiegel(), bond_quotes)` is the same search with
+`Fit.LeastSquares(certify = false)`: it returns the certified minimum where there is one, and
+otherwise the best price fit found, such as one with a coefficient on the end of its interval.
+For daily fits that should stay near the previous day's curve, search from that curve only:
+
+```julia
+today = fit(yesterday, bond_quotes; starts = (yesterday,))
+```
 
 What a least-squares fit returns is a certified local minimum: at the fitted knot rates the
 Hessian of the sum of squares (including the residuals' curvature) is positive definite, and the

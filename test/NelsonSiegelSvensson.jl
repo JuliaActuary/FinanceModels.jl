@@ -64,6 +64,21 @@
             end
 
         end
+        @testset "EURAAA_20191111 from the default model" begin
+            # The published zero rates are the ECB's Svensson curve to six decimals of a percent, and
+            # the fit finds that curve without being told where to look.
+            c = fit(Yield.NelsonSiegelSvensson(), zqs)
+            @testset "zero rates: $t" for (t, r) in zip(euraaa_maturities, euraaa_zeros)
+                @test FinanceModels.zero(c, t) ≈ r atol = 5.0e-8
+            end
+            @test c.τ₁ ≈ 2.435976 atol = 0.005
+            @test c.τ₂ ≈ 2.536963 atol = 0.005
+            @test c.β₀ ≈ 0.62944 / 100 atol = 1.0e-7
+            @test c.β₁ ≈ -1.218082 / 100 atol = 1.0e-7
+            # The two humps nearly cancel (τ₁ ≈ τ₂), so the quotes do not settle their sizes apart:
+            # the certificate declines this fit, and the default returns it.
+            @test_throws FitConvergenceError fit(Yield.NelsonSiegelSvensson(), zqs, Fit.LeastSquares())
+        end
         @testset "EURAAA_20191111 w parms given" begin
             c = Yield.NelsonSiegelSvensson(2.435976, 2.536963, 0.62944 / 100, -1.218082 / 100, 12.114098 / 100, -14.181117 / 100)
 

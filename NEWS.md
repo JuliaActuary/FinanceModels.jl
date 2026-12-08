@@ -1,5 +1,55 @@
 # FinanceModels.jl release notes
 
+## v7.5.0
+
+### Nelson–Siegel and Svensson fits search from several starts
+
+`fit(Yield.NelsonSiegelSvensson(), quotes)` and `fit(Yield.NelsonSiegel(), quotes)` returned a
+poor fit for most quotes. The sum of squared pricing errors has several valleys in the decay
+times, and the one bounded quasi-Newton search of the default loss fit ended in the valley
+nearest the default model, or short of its floor. In 40 Svensson curves priced at twelve
+maturities and refitted from the default model, with 5 bp of noise in the yields, the fit was more
+than 1 bp of price (root mean square) worse than the best fit found in 21 (worst: 10 bp); in 40
+Nelson–Siegel curves priced exactly, in 14. The fits now miss by more than 1 bp in 1 of the 40
+Svensson cases (by 1.4 bp) and in none of the Nelson–Siegel ones.
+
+**Fitted parameters change.** Without a method, `fit` of these two models is now
+`fit(model, quotes, Fit.LeastSquares(certify = false))`:
+
+- **Several starts.** The search starts from the given model and from a spread of decay times:
+  for Svensson, each pair `τ₁ < τ₂` of 0.3, 0.7, 1.5, 3, 6, 12 and 25 years; for Nelson–Siegel,
+  0.5, 2 and 8 years. Each start gets `maxiters` (200) Levenberg–Marquardt iterations, and the one
+  that ends lowest goes on for up to ten times as many. A Svensson fit of twelve zero-coupon
+  quotes takes about 20 ms, a Nelson–Siegel fit under 1 ms.
+- **`starts`.** The new keyword gives the models to search from, and
+  `FinanceModels.default_starts(model, variables)` (public) is its default; define a method to give
+  your own model several starts. `starts = (model,)` searches from the given model only. A daily
+  refit that should stay near the previous day's curve is `fit(yesterday, quotes; starts =
+  (yesterday,))`: the full set of starts can move to another valley for a small gain in fit.
+  `starts` applies to every `Fit.LeastSquares` fit of a model with `variables`, and so
+  `fit(Yield.NelsonSiegelSvensson(), quotes, Fit.LeastSquares())` searches from the same starts.
+- **`Fit.LeastSquares(certify = false)`.** The new option returns the certified minimum where there
+  is one (the model `Fit.LeastSquares()` returns), and otherwise the model where the search
+  stopped, when that stands on the search's own evidence. A Svensson fit to noisy quotes is often
+  one the certificate declines: a coefficient on the end of its interval, or two humps that the
+  quotes determine only together (the ECB's published curve of 2019-11-11, with decay times of
+  2.44 and 2.54 years, is one). Such a model is the best price fit found. Its parameters, and its
+  rates beyond the quoted maturities, are not settled by the quotes: in the noisy Svensson panel
+  above, 21 of 40 fits had a coefficient on the end of its interval (23 before this change), and
+  the 50-year zero rate differed from the 30-year quote's yield by a median of 121 bp (57 bp
+  before). Six parameters fitted to twelve noisy quotes follow the noise, the more closely the
+  better the search; fix a decay time in `variables`, or use Nelson–Siegel, where the rates
+  beyond the quotes matter. A search that ran out of
+  iterations, a variable on an end of its interval that the fit would move back inside, an end
+  where the model has no prices, and a point where the sum of squares curves downward all throw a
+  `FitConvergenceError`.
+- **Derivatives.** A default fit of these two models can now be differentiated with ForwardDiff
+  where it is a certified minimum (it threw an `ArgumentError` before). Where the certificate
+  declines, the differentiated call throws a `FitConvergenceError` with the certificate's reason.
+- **The loss fit remains.** Passing `optimizer` or `solve_kwargs`, or `Fit.Loss(x -> x^2)` as the
+  method, selects the loss fit as before, with the same results. `Yield.CairnsPritchard` and every
+  other model keep their defaults.
+
 ## v7.4.1
 
 ### Bootstrap fits compile ahead of time, and return one curve type
