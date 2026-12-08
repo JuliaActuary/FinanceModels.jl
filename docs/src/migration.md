@@ -150,7 +150,7 @@ curves returned by spline `fit`s and `Fit.Bootstrap()`. All of them share one in
 - **Negative times throw a `DomainError`** for every knot curve, as they already did for
   `ZeroRateCurve`.
 - **`show` prints the construction call**, for example
-  `ZeroRateCurve([0.02, 0.03], [1.0, 2.0], PolynomialSpline(1); extrapolation = :flat_forward)`,
+  `ZeroRateCurve([0.02, 0.03], [1.0, 2.0], Spline.PolynomialSpline(1); extrapolation = :flat_forward)`,
   which rebuilds an equal curve.
 - **Spline descriptors validate their order**: `Spline.PolynomialSpline(order)` accepts only
   orders 1, 2 and 3 (previously any order above 3 silently built a cubic spline), and

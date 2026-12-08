@@ -1,5 +1,51 @@
 # FinanceModels.jl release notes
 
+## v7.4.1
+
+### Bootstrap fits compile ahead of time, and return one curve type
+
+`fit(spline, quotes, Fit.Bootstrap())` could not be compiled by a compiler without a runtime, such
+as WasmCodegen.jl's for WebAssembly, which accepts what `juliac --trim=safe` accepts. Three things
+in the fit stopped it:
+
+- **The curve's type depended on a runtime value.** A polynomial spline keeps its order in a
+  field, so the bootstrap's trial curves and its result were inferred as a union of the linear,
+  quadratic and cubic curve types, and each step's root search was a call resolved at run time.
+  A bootstrapped interpolation is always linear, so the fit now states it. The result of a
+  bootstrap is inferred as one concrete type for `Spline.Linear()`, `Spline.BSpline(1)` and
+  `Spline.ConstantForward()`; the curve itself is unchanged.
+- **The fit printed its spline with the default `show`** into the label of its error messages,
+  on every call. The default reads a struct's fields by reflection, which such a compiler rejects.
+  The spline descriptors now have their own `show` methods (next section).
+- **A vector was splatted into a tuple** beside another tuple, where the fit looks for dual numbers
+  in its residuals and its extrapolation policy. `juliac` compiles that; WasmCodegen does not,
+  since the tuple's length is known only at run time. The fit now iterates the two. Results and
+  derivatives are identical.
+
+The verifier that `juliac --trim=safe` runs, with WasmCodegen's patches, reports no errors for
+`fit(Spline.Linear(), quotes, Fit.Bootstrap())` on Julia 1.13.4 with Roots 3 (FinanceCore 3.0.3
+or later allows it; Roots 2's solvers cannot be compiled this way). `juliac --trim=safe` itself
+does not yet compile a program that loads FinanceModels: see the limits below.
+
+- **Still not compiled:** fits that use an optimizer (`Fit.Loss`, `Fit.LeastSquares`, and so a
+  `fit` without a method).
+- **`juliac` itself.** On Julia 1.13.4 it rejects two more things in the bootstrap than the
+  verifier with WasmCodegen's patches does. Error messages that print a vector or the `repr` of a
+  `Symbol` reach Base methods it cannot compile. And loading FinanceModels loads the Distributed
+  standard library (through Transducers and SciMLBase), whose initialization it cannot compile
+  either: a program that only loads Distributed fails the same way.
+
+### Spline descriptors print their construction call
+
+`Spline.Linear()` now prints as `Spline.PolynomialSpline(1)`, where it printed as
+`FinanceModels.Spline.PolynomialSpline(1)`, and likewise `Spline.BSpline(2)`,
+`Spline.ConstantForward()`, `Spline.PCHIP()`, `Spline.Akima()` and `Spline.MonotoneConvex()`.
+The text is the call through the exported `Spline` module, as `FX.Pair` and
+`Yield.FlatForwardAt` print theirs. It appears wherever a descriptor is printed: by itself, in a
+curve's construction call (`ZeroRateCurve([0.02, 0.03], [1.0, 2.0], Spline.PolynomialSpline(1);
+extrapolation = :flat_forward)`), and in error messages. Code that compares this text needs the
+shorter form; the text evaluates where `Spline` is in scope, as after `using FinanceModels`.
+
 ## v7.4.0
 
 This release adds `quote_shift`, which shifts quoted rates without a refit, and the `EIOPA` module

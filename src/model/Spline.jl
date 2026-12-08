@@ -189,7 +189,7 @@ and thread-safe evaluation (`Spline.BSpline` carries a thread-safety caveat for 
 # Examples
 ```julia
 julia> Spline.Linear()
-PolynomialSpline(1)
+Spline.PolynomialSpline(1)
 ```
 """
 Linear() = PolynomialSpline(1)
@@ -212,7 +212,7 @@ one it is flat (see [`Spline.PolynomialSpline`](@ref)).
 # Examples
 ```julia
 julia> Spline.Quadratic()
-PolynomialSpline(2)
+Spline.PolynomialSpline(2)
 ```
 """
 Quadratic() = PolynomialSpline(2)
@@ -236,11 +236,21 @@ linear, and with one flat (see [`Spline.PolynomialSpline`](@ref)).
 # Examples
 ```julia
 julia> Spline.Cubic()
-PolynomialSpline(3)
+Spline.PolynomialSpline(3)
 ```
 """
 Cubic() = PolynomialSpline(3)
 
+# Print the construction call through the exported `Spline` module, as `FX.Pair` and
+# `Yield.FlatForwardAt` print theirs. A fit prints its descriptor into the label of its error
+# messages on every call, and the default `show` reads a struct's fields by reflection, which code
+# compiled without a runtime (`juliac --trim`) cannot do.
+Base.show(io::IO, ::ConstantForward) = print(io, "Spline.ConstantForward()")
+Base.show(io::IO, s::PolynomialSpline) = print(io, "Spline.PolynomialSpline(", s.order, ")")
+Base.show(io::IO, s::BSpline) = print(io, "Spline.BSpline(", s.order, ")")
+Base.show(io::IO, ::PCHIP) = print(io, "Spline.PCHIP()")
+Base.show(io::IO, ::Akima) = print(io, "Spline.Akima()")
+Base.show(io::IO, ::MonotoneConvex) = print(io, "Spline.MonotoneConvex()")
 
 # used as the object which gets optmized before finally returning a completed spline
 

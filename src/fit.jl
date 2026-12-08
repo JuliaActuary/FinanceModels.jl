@@ -619,6 +619,13 @@ __supports_bootstrap(::Spline.SplineCurve) = false
 __supports_bootstrap(::Spline.ConstantForward) = true
 __supports_bootstrap(s::Union{Spline.PolynomialSpline, Spline.BSpline}) = s.order == 1
 
+# The interpolation of a bootstrap's curves (`Yield.__interpolation`). Bootstrapped interpolants
+# are linear (`__supports_bootstrap`), and no grid size reduces a linear interpolation, so it is
+# the same for every step and for the returned curve. A polynomial spline's is stated here, not
+# read from its runtime `order`: the curves' type is then known when the fit is compiled.
+__bootstrap_interpolation(mod0::Spline.SplineCurve, n) = Yield.__interpolation(mod0, n)
+__bootstrap_interpolation(::Spline.PolynomialSpline, n) = Val(1)
+
 __bootstrap_alternative(::Spline.SplineCurve) = "fit this strategy across all quotes with Fit.Loss(x -> x^2)"
 __bootstrap_alternative(::Spline.MonotoneConvex) = "fit a monotone convex curve to all quotes with fit(Spline.MonotoneConvex(), quotes)"
 
@@ -648,10 +655,13 @@ function fit(
     all(>(0), times) || throw(ArgumentError("bootstrap quote maturities must be positive; got $times"))
     who = "fit($(mod0), Bootstrap)"
     grid0 = Yield.KnotGrid(zeros(n), times, mod0; who)
-    # Bootstrapped interpolants are linear (`__supports_bootstrap`), and no grid size reduces a
-    # linear interpolation, so every step builds its trial curve through the full grid's.
-    zs, scales = __bootstrap_knots(mod0, Yield.__interpolation(mod0, n), primal_quotes, times, primal_extrapolation, who)
-    curve = Yield.ZeroRateCurve(zs, times, mod0; extrapolation = primal_extrapolation)
+    # Every step builds its trial curve through the full grid's interpolation, and so does the
+    # returned curve: `ZeroRateCurve(zs, times, mod0; extrapolation)`, with one inferable type.
+    interpolation = __bootstrap_interpolation(mod0, n)
+    zs, scales = __bootstrap_knots(mod0, interpolation, primal_quotes, times, primal_extrapolation, who)
+    curve = Yield.__build_public(
+        mod0, Yield.KnotGrid(zs, times, mod0; who = "ZeroRateCurve"), interpolation; extrapolation = primal_extrapolation
+    )
     # Every quote's cashflows must end at its maturity for later knots to leave
     # it priced. Check the returned curve so a contract that pays beyond its
     # maturity cannot drift silently.
