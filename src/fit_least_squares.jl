@@ -813,9 +813,13 @@ function __field_parameters(mod0, variables, starts)
     lower = collect(T, map(first, ends))
     middle = collect(T, map(e -> e[1] + 0.5 * (e[2] - e[1]), ends))
     upper = collect(T, map(e -> e[1] + 1.0 * (e[2] - e[1]), ends))
-    xs = [__start_value.(collect(T, map(o -> __primal(o(s)), optics)), lower, middle, upper) for s in starts]
+    xs = [__start_vector(s, optics, lower, middle, upper) for s in starts]
     return __Variables(__FieldOptics(mod0, optics), lower, upper), xs
 end
+# (A function of its own: the number type is then its parameter, where a closure would hold it as a
+# value that Julia 1.10 does not infer through.)
+__start_vector(start, optics, lower::Vector{T}, middle, upper) where {T} =
+    __start_value.(collect(T, map(o -> __primal(o(start)), optics)), lower, middle, upper)
 
 # The same for any other `variables` that AccessibleModels accepts: an optic that addresses several
 # values, or a distribution in place of an interval.
