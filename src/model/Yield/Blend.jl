@@ -186,7 +186,8 @@ __mapsum(f::F, xs::Vararg{Any, N}) where {F, N} = sum(map(f, xs...))
 # At t = 0, L = 0 exactly.
 #
 # D and L are computed apart, from the same shares and reference (`__mixture_terms`), so that
-# `discount` does not pay for L's logarithms, nor `__log_discount` for D's exponentials.
+# `discount` does not pay for L's logarithms, nor `__log_discount` and the forward for D's
+# exponentials; an interval takes L only where a discount factor is not a normal float.
 function __mixture_terms(ws, Ls)
     T = promote_type(mapreduce(typeof, promote_type, ws), mapreduce(typeof, promote_type, Ls))
     w, L = map(T, ws), map(T, Ls)
@@ -215,10 +216,6 @@ function __mixture_log_discount(terms)
     end
     return LP - log1p(sum(i -> pos[i] ? zero(m) : __wexp(w̃[i], LP - L[i]), eachindex(L)))
 end
-function __mixture(b::Blend, t)
-    terms = __mixture_terms(b, t)
-    return (; D = __mixture_discount(terms), L = __mixture_log_discount(terms), shares = terms.w̃, Ls = terms.L)
-end
 
 # A discount factor that is a normal float, where a ratio of two keeps its precision.
 __is_normal(x) = (p = __primal(x); floatmin(p) <= p < Inf)
@@ -232,8 +229,10 @@ __blend_log_interval(::DiscountFactors, b, from, to) =
 # log-discounts, which stays finite where a discount factor underflows or overflows.
 function __blend_interval_discount(::DiscountFactors, b, from, to)
     (isinf(from) || isinf(to)) && return exp(-__log_interval(b, from, to))
-    x, y = __mixture(b, from), __mixture(b, to)
-    return __is_normal(x.D) && __is_normal(y.D) ? y.D / x.D : exp(x.L - y.L)
+    x, y = __mixture_terms(b, from), __mixture_terms(b, to)
+    Dx, Dy = __mixture_discount(x), __mixture_discount(y)
+    __is_normal(Dx) && __is_normal(Dy) && return Dy / Dx
+    return exp(__mixture_log_discount(x) - __mixture_log_discount(y))
 end
 # The forward Σ pᵢ·fᵢ, where pᵢ = w̃ᵢ·Dᵢ/D = w̃ᵢ·e^{L-Lᵢ} (`__wexp`) is a curve's share of the
 # discount factor: each curve's own forward, so it is exact at t = 0. At t = Inf it is the forward of
@@ -241,8 +240,9 @@ end
 function __blend_force(::DiscountFactors, b, t)
     b.weights isa __NumberWeights || return __log_discount_derivative(b, t)
     __at_infinity(t) && return __mixture_force_at_infinity(b)
-    x = __mixture(b, t)
-    return __mapsum(@inline((w, Li, c) -> __strong_zero_mul(__wexp(w, x.L - Li), force_of_interest(c, t))), x.shares, x.Ls, b.curves)
+    x = __mixture_terms(b, t)
+    L = __mixture_log_discount(x)
+    return __mapsum(@inline((w, Li, c) -> __strong_zero_mul(__wexp(w, L - Li), force_of_interest(c, t))), x.w̃, x.L, b.curves)
 end
 # The limit of the forward: that of the curve that decides the tail, or of the curves tied with it,
 # weighted by their limiting shares w̃ᵢ·e^{-a0ᵢ} where their forwards differ; NaN where the order of
@@ -265,7 +265,7 @@ function __blend_tail(::DiscountFactors, b)
     return __mixture_tail(__tail_shares(b.weights, tails), tails)
 end
 # The discount factor at t = Inf. Where the mixture's limit is finite (the deciding curves' L tends to
-# a constant), it is the sum Σ w̃ᵢ·e^{-a0ᵢ} over the tied curves, as `__mixture` sums at a finite time,
+# a constant), it is the sum Σ w̃ᵢ·e^{-a0ᵢ} over the tied curves, as `__mixture_discount` sums at a finite time,
 # so a representable derivative in the weights stays so where e^{-a0ᵢ} underflows. Otherwise it is
 # the tail's limit: 0, Inf, or NaN where unknown.
 __blend_discount_at_infinity(space, b) = __discount_at_infinity(b)
