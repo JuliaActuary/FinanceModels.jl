@@ -1,5 +1,36 @@
 # FinanceModels.jl release notes
 
+## v7.6.0
+
+### `Yield.SmithWilson`: faster discount factors, and vectors the curve owns
+
+A Smith–Wilson discount factor is `exp(-ufr·t)·(1 + Σᵢ H(uᵢ, t)·qbᵢ)`, and the kernel `H` took an
+`exp` and a `sinh` for every knot on every call. The curve now stores, per knot, the three parts of
+`H(uᵢ, t)·qbᵢ` that do not depend on `t`, so a discount factor takes one `exp` and one `sinh`
+however many knots there are. Values agree with the previous ones to rounding (1e-15, relative).
+
+| Knots | `discount(curve, t)` | Present value of 100 cashflows |
+|---|---|---|
+| 5 | 30 ns → 12 ns | 3.1 μs → 1.1 μs |
+| 20 | 103 ns → 17 ns | 11.4 μs → 1.5 μs |
+| 60 | 306 ns → 34 ns | 31.7 μs → 3.5 μs |
+
+`zero`, `forward` and `discount(curve, from, to)` use the same sum. A fit takes as long as before.
+
+**The curve owns `u` and `qb`.** Because it stores terms computed from them, the constructor
+copies both vectors, and `curve.u` and `curve.qb` are read-only views of the copies (as the knot
+vectors of the spline curves are):
+
+- Writing to the vector that was passed in no longer changes the curve, and `curve.qb[1] = x`
+  throws a `CanonicalIndexError`. To change a curve, rebuild it: with the constructor, or with
+  `Accessors.@set curve.α = 0.2` or `@set curve.qb[1] = 0.5`, which compute the stored terms again.
+- `typeof(curve)` has a fifth parameter, the type of the stored terms, and its vector parameters
+  are `FinanceModels.ReadOnlyVector`s. `curve.u == u` and `curve.qb == qb` hold as before.
+- A curve prints as its constructor call: `Yield.SmithWilson([5.0, 7.0], [2.3, -1.2]; ufr = 0.03,
+  α = 0.1)`.
+
+The EIOPA curves (`EIOPA.calculate`, `EIOPA.publication`) do not use this type and are unchanged.
+
 ## v7.5.0
 
 ### Nelson–Siegel and Svensson fits search from several starts

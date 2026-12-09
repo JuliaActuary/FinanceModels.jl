@@ -218,3 +218,47 @@ end
         Yield.SmithWilson(ts, cm, prices; ufr = z, α = 0.1).qb
     @test rate(zero(Yield.SmithWilson(ufr = Periodic(0.03, 1), α = 0.1), 5.0)) ≈ log(1.03) rtol = 1.0e-14
 end
+
+@testset "Smith-Wilson knot terms" begin
+    # `discount` sums terms stored per knot; the reference sums the kernel H over the knots
+    H(α, u, t) = α * min(u, t) + exp(-α * max(u, t)) * sinh(-α * min(u, t))
+    reference(sw, t) = exp(-sw.ufr * t) * (1 + sum(H(sw.α, u, t) * q for (u, q) in zip(sw.u, sw.qb)))
+    times = [0.5, 1.0, 2.5, 5.6, 10.0, 20.0]
+    sw = fit(Yield.SmithWilson(ufr = 0.035, α = 0.12), ZCBPrice.([0.99, 0.975, 0.93, 0.84, 0.72, 0.5], times))
+    for t in (0.0, 0.25, 0.5, 1.0, 3.0, 5.6, 20.0, 20.5, 60.0, 150.0)
+        @test discount(sw, t) ≈ reference(sw, t) rtol = 1.0e-14
+    end
+    @test discount(sw, 3) === discount(sw, 3.0)
+    @test discount(sw, 2.0, 7.0) ≈ reference(sw, 7.0) / reference(sw, 2.0) rtol = 1.0e-14
+    @test rate(zero(sw, 7.0)) ≈ -log(reference(sw, 7.0)) / 7.0 rtol = 1.0e-13
+    # derivatives in time, between knots and at one, and in the fitted prices, ufr and α
+    for t in (3.0, 5.6)
+        @test ForwardDiff.derivative(t -> discount(sw, t), t) ≈ ForwardDiff.derivative(t -> reference(sw, t), t) rtol = 1.0e-12
+    end
+    curve(p) = Yield.SmithWilson([1.0, 5.0, 10.0], [1.0 0 0; 0 1.0 0; 0 0 1.0], p[1:3]; ufr = p[4], α = p[5])
+    p = [0.98, 0.86, 0.7, 0.03, 0.1]
+    @test ForwardDiff.gradient(p -> discount(curve(p), 7.3), p) ≈ ForwardDiff.gradient(p -> reference(curve(p), 7.3), p) rtol = 1.0e-12
+
+    # the curve holds its own read-only copies of the vectors its terms come from
+    u, qb = [5.0, 7.0], [2.3, -1.2]
+    sw = Yield.SmithWilson(u, qb; ufr = 0.03, α = 0.1)
+    d = discount(sw, 6.0)
+    qb[1] = 100.0
+    u[2] = 9.0
+    @test sw.u == [5.0, 7.0] && sw.qb == [2.3, -1.2] && discount(sw, 6.0) == d
+    @test_throws CanonicalIndexError sw.qb[1] = 1.0
+    @test_throws CanonicalIndexError sw.u[1] = 1.0
+    # a rebuilt curve has its own terms
+    sw_α = @set sw.α = 0.2
+    @test sw_α.α == 0.2 && sw_α.qb == sw.qb
+    @test discount(sw_α, 6.0) ≈ reference(sw_α, 6.0) rtol = 1.0e-14
+    sw_qb = @set sw.qb[1] = 0.5
+    @test sw_qb.qb == [0.5, -1.2]
+    @test discount(sw_qb, 6.0) ≈ reference(sw_qb, 6.0) rtol = 1.0e-14
+    @test discount(sw, 6.0) == d
+    # any vectors: a range of times, integer times
+    @test discount(Yield.SmithWilson(5:2:7, [2.3, -1.2]; ufr = 0.03, α = 0.1), 6.0) == d
+    @test propertynames(sw) == (:u, :qb, :ufr, :α)
+    @test repr(sw) == "Yield.SmithWilson([5.0, 7.0], [2.3, -1.2]; ufr = 0.03, α = 0.1)"
+    @test repr(Yield.SmithWilson(ufr = 0.03, α = 0.1)) == "Yield.SmithWilson(Float64[], Float64[]; ufr = 0.03, α = 0.1)"
+end
