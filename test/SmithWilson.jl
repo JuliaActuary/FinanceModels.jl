@@ -109,7 +109,7 @@ using ForwardDiff
     bonds = [q.instrument for q in ParYield.([0.04, 0.02, 0.04], [1, 4, 4])]
     payments, payment_times = @inferred FinanceModels.__cashflows_timepoints(map(collect, bonds))
     @test (payments, payment_times) == FinanceModels.cashflows_timepoints(bonds)
-    @test payments isa Matrix{Float64} && payment_times == 0.5:0.5:4.0
+    @test payments isa Matrix{Float64} && payment_times isa Vector{Float64} && payment_times == 0.5:0.5:4.0
     @test vec(sum(payments; dims = 1)) ≈ [1.04, 1.08, 1.16]
     @testset "SwapQuotes round-trip" for swapIdx in 1:length(coupon)
         @test sum(discount.(sw_swq, swq_times) .* swq_payments[:, swapIdx]) ≈ 1.0

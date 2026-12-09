@@ -608,9 +608,10 @@ julia> FinanceModels.cashflows_timepoints(ParYield.([0.04,0.02,0.04],[1,4,4]))
 """
 cashflows_timepoints(qs) = __cashflows_timepoints(map(q -> collect(q), qs))
 
-# `cfs` holds each contract's cashflows. `collect` of a contract takes its element type from the
-# cashflows it receives, which inference does not see through, so the matrix is assembled here,
-# behind a call that knows the vectors' concrete type.
+# `cfs` holds each contract's cashflows. Inference gives `collect` of a coupon bond only as one of
+# two vector types (a bond without cashflows collects to `Union{}[]`), and so `map` over the
+# contracts as a union that includes the abstract `Vector{Vector}`, which does not split. The matrix
+# is assembled here, behind a call that knows the vectors' concrete type.
 function __cashflows_timepoints(cfs)
     # A time of -0.0 is the instant 0.0; adding zero makes it so for `unique` and the lookup.
     timepoint(cf) = cf.time + zero(cf.time)

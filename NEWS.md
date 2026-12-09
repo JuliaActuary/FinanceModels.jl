@@ -5,12 +5,16 @@
 ### Smith–Wilson fits of coupon quotes assemble their cashflow matrix faster
 
 `fit(Yield.SmithWilson(…), quotes)` first lays the quotes' cashflows out as a matrix
-(`FinanceModels.cashflows_timepoints`). `collect` of a contract takes its element type from the
-cashflows it receives, which the compiler cannot infer, so every cashflow in that step was handled
-through run-time dispatch. The matrix is now assembled behind a function call that knows the
-cashflows' type. For twelve par-yield quotes out to 30 years that step takes 6.4 μs and 125
-allocations, where it took 30.6 μs and 1,492, and the whole fit takes 35 μs, where it took 61 μs.
-Zero-coupon quotes, with one cashflow each, gain little. The results are unchanged.
+(`FinanceModels.cashflows_timepoints`). The compiler infers `collect` of a coupon bond only as one
+of two vector types (the other is that of a bond without cashflows), so it did not know the type
+of the quotes' collected cashflows, and every cashflow in that step was handled through run-time
+dispatch. The matrix is now assembled behind a function call that knows the cashflows' type. For
+twelve par-yield quotes out to 30 years that step takes 6.4 μs and 125 allocations, where it took
+30.6 μs and 1,492, and the whole fit takes 35 μs, where it took 61 μs. Zero-coupon quotes, whose
+cashflows' type the compiler already knew, gain little. The values are unchanged; the payment times can
+have a narrower element type than before (a `Vector{Real}` where it was a `Vector{Any}`, for quotes
+whose payment times are of different number types, such as an integer-maturity zero-coupon quote
+beside a par quote).
 
 ## v7.5.0
 
