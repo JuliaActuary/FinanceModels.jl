@@ -1,3 +1,5 @@
+using ForwardDiff
+
 # a reference model that refuses to be queried before issue — guards the floating
 # stub coupon against regressing to a negative-time lookback (issue #281)
 struct NoLookbackCurve <: FinanceModels.Yield.AbstractYieldModel end
@@ -246,6 +248,14 @@ end
                 @test rate(par(c, T; frequency = 1)) ≈ 0.04 atol = 1.0e-15
             end
             @test rate(par(c, 0.2; frequency = 4)) ≈ 5 * (1.04^0.2 - 1) atol = 1.0e-15
+            # a first-period maturity within rounding of a whole frequency is quoted at that frequency
+            # over the maturity itself, so the flat curve's rate still comes back
+            y = par(Yield.Constant(0.1), 0.333333333; frequency = 1)
+            @test y.compounding == Periodic(3)
+            @test rate(y) ≈ 3 * (1.1^(1 / 3) - 1) atol = 1.0e-15
+            # derivatives through the curve
+            slope = ForwardDiff.derivative(x -> rate(par(Yield.Constant(Continuous(x)), 1 // 2; frequency = Periodic(1))), 0.0)
+            @test slope ≈ 1.0 atol = 1.0e-15
             # zero and negative rates
             @test rate(par(Yield.Constant(0.0), 10)) == 0.0
             @test rate(par(Yield.Constant(-0.01), 10; frequency = 1)) ≈ -0.01 atol = 1.0e-15

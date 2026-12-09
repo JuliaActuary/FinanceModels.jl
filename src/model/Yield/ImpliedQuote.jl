@@ -159,9 +159,10 @@ function par(curve, time; frequency = 2)
         return convert(compounding, __par_stub_yield(curve, time, frequency, coup_times))
     end
     # Whole periods (or one payment at `time`): the bond pays the same `r` at the end of every
-    # period of length `Δt` and is priced at par, so `r` is its yield per period.
+    # period of length `Δt` and is priced at par, so `r` is its yield per period. It is quoted from
+    # its force over `Δt`, because the check above accepts a `1/Δt` within 5e-9 of the frequency.
     r = (1 - discount(curve, time)) / sum(t -> discount(curve, t), coup_times)
-    return Rate(r * frequency_inner, compounding)
+    return convert(compounding, Continuous(log1p(r) / Δt))
 end
 
 # The yield of the par-priced bond whose maturity is not a whole number of periods. Its short
