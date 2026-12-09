@@ -2,6 +2,35 @@
 
 ## v7.6.0
 
+### `par` on whole coupon periods is computed directly
+
+`par(curve, time; frequency)` built the cashflows of the par-priced bond and solved for their
+internal rate of return. When `time` is a whole number of coupon periods, or within the first
+period, that rate is the bond's level coupon, `(1 - DF(T)) / Σᵢ DF(tᵢ)` per period, and `par` now
+returns it without the root search or the two cashflow vectors. A 2-year semiannual par yield on a
+Svensson curve takes 0.16 μs where it took 0.24 μs, a 30-year one 0.80 μs where it took 1.48 μs,
+and neither allocates.
+
+Values move by the root search's tolerance, at most 5e-15 over 770 combinations of curve,
+frequency and maturity: `par(Yield.Constant(0.04), 4; frequency = 1)` is
+`Periodic(0.04000000000000001, 1)`, where it was `Periodic(0.040000000000000036, 1)`. A maturity
+with a short first stub (`par(curve, 2.3)`) still needs the root search, and its values are
+unchanged.
+
+### Least-squares fits allocate less
+
+Each accepted step of a `Fit.LeastSquares` search solved for the undamped Gauss–Newton step with
+`qr(J, ColumnNorm()) \ f`, and on a 12 × 6 Jacobian that solve allocated 51 KiB each time, most of
+it LAPACK workspace. It is now one call of LAPACK's `gelsy!`, the same pivoted complete orthogonal
+factorization at the same rank tolerance, which allocates 3 KiB. The two solves agree to rounding,
+and the eight fits compared (Nelson–Siegel, Svensson and spline fits of several kinds of quote)
+returned identical models.
+
+A default Svensson fit of twelve zero-coupon quotes allocates 6.9 MiB where it allocated 60 MiB,
+one of twelve constant-maturity yields 7.5 MiB where it allocated 71 MiB, and a Nelson–Siegel fit
+0.7 MiB where it allocated 7 MiB. With less garbage to collect the fits are faster: the median time
+of those Svensson fits went from 8.0 to 5.1 ms and from 27 to 24 ms.
+
 ### `Yield.SmithWilson`: faster discount factors, and vectors the curve owns
 
 A Smith–Wilson discount factor is `exp(-ufr·t)·(1 + Σᵢ H(uᵢ, t)·qbᵢ)`, and the kernel `H` took an
