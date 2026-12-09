@@ -194,6 +194,22 @@ include("helpers/discount_only_curves.jl")   # `__HalfFlatCurve`, `__NegativeDis
         @test discount(Yield.Blend(lin, ns, 0.3, DF), Inf) == 0.0
     end
 
+    @testset "discount factors: D and L are computed apart, from the same terms" begin
+        # `discount` computes only the mixture's D and `__log_discount` only its L; the interval
+        # ratio and the forward take both from `__mixture`
+        blends = (
+            Yield.Blend((lin, ns), (0.3, 0.7), DF), Yield.Blend((lin, ns, a), (0.2, 0.5, 0.3), DF),
+            Yield.Blend([b, a, b], [0.2, 0.5, 0.3], DF), Yield.Blend((a, b), (0.0, 1.0), DF),
+        )
+        for m in blends, t in (0.0, 0.5, 7.3, 40.0)
+            x = Yield.__mixture(m, t)
+            @test discount(m, t) === x.D
+            @test L(m, t) === x.L
+            @test x.L ≈ -log(x.D) atol = 1.0e-14
+            @test Yield.__log_interval(m, 0.5, t) === x.L - Yield.__mixture(m, 0.5).L
+        end
+    end
+
     @testset "discount factors" begin
         m = Yield.Blend(lin, ns, 0.3, DF)
         cfs, times = [5.0, 5.0, 105.0], [1.0, 2.5, 7.0]

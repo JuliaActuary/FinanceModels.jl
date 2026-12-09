@@ -184,16 +184,26 @@ __mapsum(f::F, xs::Vararg{Any, N}) where {F, N} = sum(map(f, xs...))
 # drop), or, where x < -1/2 (the reference has a small share), a log-sum-exp of log w̃ᵢ + m - Lᵢ,
 # with the logs of the shares as `__strong_zero_log`, so that a tiny constant share has zero partials.
 # At t = 0, L = 0 exactly.
-function __mixture(ws, Ls)
+#
+# D and L are computed apart, from the same shares and reference (`__mixture_terms`), so that
+# `discount` does not pay for L's logarithms, nor `__log_discount` for D's exponentials.
+function __mixture_terms(ws, Ls)
     T = promote_type(mapreduce(typeof, promote_type, ws), mapreduce(typeof, promote_type, Ls))
     w, L = map(T, ws), map(T, Ls)
     s = sum(w)
     w̃ = map(x -> x / s, w)
     pos = map(x -> __primal(x) > 0, w̃)
     j = argmin(i -> pos[i] ? __primal(L[i]) : oftype(__primal(L[i]), Inf), eachindex(L))
-    m = L[j]
-    S = sum(i -> pos[i] ? __wexp(w[i], m - L[i]) : zero(T), eachindex(L)) / s
-    D = __wexp(S, -m) + sum(i -> pos[i] ? zero(T) : __wexp(w̃[i], -L[i]), eachindex(L))
+    return (; w, L, s, w̃, pos, m = L[j])
+end
+__mixture_terms(b::Blend, t) = __mixture_terms(__weights(b, t), __curve_log_discounts(b, t))
+function __mixture_discount(terms)
+    (; w, L, s, w̃, pos, m) = terms
+    S = sum(i -> pos[i] ? __wexp(w[i], m - L[i]) : zero(m), eachindex(L)) / s
+    return __wexp(S, -m) + sum(i -> pos[i] ? zero(m) : __wexp(w̃[i], -L[i]), eachindex(L))
+end
+function __mixture_log_discount(terms)
+    (; L, w̃, pos, m) = terms
     x = sum(i -> pos[i] ? __strong_zero_mul(w̃[i], expm1(m - L[i])) : -w̃[i], eachindex(L))
     LP = if __primal(x) >= -1 / 2
         m - log1p(x)
@@ -201,19 +211,22 @@ function __mixture(ws, Ls)
         lt(i) = __strong_zero_log(w̃[i]) + (m - L[i])
         k = argmax(i -> pos[i] ? __primal(lt(i)) : oftype(__primal(L[i]), -Inf), eachindex(L))
         M = lt(k)
-        m - (M + log(sum(i -> pos[i] ? exp(lt(i) - M) : zero(T), eachindex(L))))
+        m - (M + log(sum(i -> pos[i] ? exp(lt(i) - M) : zero(m), eachindex(L))))
     end
-    Lb = LP - log1p(sum(i -> pos[i] ? zero(T) : __wexp(w̃[i], LP - L[i]), eachindex(L)))
-    return (; D, L = Lb, shares = w̃, Ls = L)
+    return LP - log1p(sum(i -> pos[i] ? zero(m) : __wexp(w̃[i], LP - L[i]), eachindex(L)))
 end
-__mixture(b::Blend, t) = __mixture(__weights(b, t), __curve_log_discounts(b, t))
+function __mixture(b::Blend, t)
+    terms = __mixture_terms(b, t)
+    return (; D = __mixture_discount(terms), L = __mixture_log_discount(terms), shares = terms.w̃, Ls = terms.L)
+end
 
 # A discount factor that is a normal float, where a ratio of two keeps its precision.
 __is_normal(x) = (p = __primal(x); floatmin(p) <= p < Inf)
 
-__blend_discount(::DiscountFactors, b, t) = __mixture(b, t).D
-__blend_log_discount(::DiscountFactors, b, t) = __mixture(b, t).L
-__blend_log_interval(::DiscountFactors, b, from, to) = __mixture(b, to).L - __mixture(b, from).L
+__blend_discount(::DiscountFactors, b, t) = __mixture_discount(__mixture_terms(b, t))
+__blend_log_discount(::DiscountFactors, b, t) = __mixture_log_discount(__mixture_terms(b, t))
+__blend_log_interval(::DiscountFactors, b, from, to) =
+    __mixture_log_discount(__mixture_terms(b, to)) - __mixture_log_discount(__mixture_terms(b, from))
 # The ratio of the discount factors where both are normal floats: D(0) is exactly 1, with zero
 # partials, so an interval from 0 is `discount(b, t)` itself. Otherwise the difference of the
 # log-discounts, which stays finite where a discount factor underflows or overflows.
