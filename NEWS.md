@@ -31,7 +31,7 @@ one of twelve constant-maturity yields 7.5 MiB where it allocated 71 MiB, and a 
 0.7 MiB where it allocated 7 MiB. With less garbage to collect the fits are faster: the median time
 of those Svensson fits went from 8.0 to 5.1 ms and from 27 to 24 ms.
 
-### Discount-factor blends: faster `discount` and zero rates
+### Discount-factor blends: faster discount factors, zero rates and forwards
 
 A `Yield.Blend` in `Yield.DiscountFactors()` space computed the mixture's discount factor and its
 log-discount together on every query and returned one of them. `discount` now computes only the
