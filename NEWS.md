@@ -7,12 +7,16 @@
 A `Yield.Blend` in `Yield.DiscountFactors()` space computed the mixture's discount factor and its
 log-discount together on every query and returned one of them. `discount` now computes only the
 discount factor, and `zero`, `forward` and the log-discount only the logarithm, from the same
-shares and reference curve. The values are bit-for-bit the previous ones.
+shares and reference curve; `discount(blend, from, to)` computes the logarithms only where a
+discount factor is not a normal float. The values are bit-for-bit the previous ones.
 
-With two curves and number weights, `discount(blend, t)` takes 26 ns where it took 44 ns,
-`zero(blend, t)` 33 ns where it took 45 ns, and a present value of 60 cashflows 1.9 μs where it
-took 3.2 μs. With three curves the three take 42 ns, 53 ns and 2.4 μs, where they took 82 ns,
-83 ns and 4.2 μs.
+For a blend of a Nelson–Siegel–Svensson curve and a constant rate (and, in the second row, a
+linear spline) with number weights:
+
+| Curves | `discount(b, t)` | `zero(b, t)` | forward | `discount(b, from, to)` | Present value of 60 cashflows |
+|---|---|---|---|---|---|
+| 2 | 82 → 24 ns | 81 → 33 ns | 103 → 78 ns | 137 → 42 ns | 3.3 → 1.8 μs |
+| 3 | 79 → 37 ns | 80 → 47 ns | 190 → 163 ns | 197 → 78 ns | 4.3 → 2.3 μs |
 
 ## v7.5.0
 
