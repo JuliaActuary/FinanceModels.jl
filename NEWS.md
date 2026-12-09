@@ -1,6 +1,6 @@
 # FinanceModels.jl release notes
 
-## v7.5.1
+## v7.6.0
 
 ### `par` on whole coupon periods is computed directly
 
