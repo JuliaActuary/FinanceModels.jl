@@ -1,3 +1,5 @@
+using ForwardDiff
+
 # a reference model that refuses to be queried before issue — guards the floating
 # stub coupon against regressing to a negative-time lookback (issue #281)
 struct NoLookbackCurve <: FinanceModels.Yield.AbstractYieldModel end
@@ -228,6 +230,35 @@ end
                 swap = InterestRateSwap(m, T; frequency)
                 @test abs(pv(Models(m, Dict("OIS" => m)), swap)) < 1.0e-12
             end
+        end
+
+        @testset "par on whole periods is the par bond's coupon" begin
+            # with a whole number of periods (or one payment at maturity) the par yield is the
+            # level coupon that prices the bond at par, and needs no root search
+            m = fit(Spline.Linear(), ZCBYield.([0.03, 0.041, 0.045, 0.05], [0.5, 2.0, 5.0, 30.0]), Fit.Bootstrap())
+            for T in (0.25, 0.5, 1, 2, 7.5, 30), frequency in (1, 2, 4, 12)
+                isinteger(T * frequency) || continue
+                y = par(m, T; frequency)
+                @test y.compounding == Periodic(frequency)
+                @test pv(m, Bond.Fixed(rate(y), Periodic(frequency), T)) ≈ 1.0 atol = 1.0e-13
+            end
+            # a flat curve gives back its own rate
+            c = Yield.Constant(0.04)
+            for T in (1, 2, 10, 30)
+                @test rate(par(c, T; frequency = 1)) ≈ 0.04 atol = 1.0e-15
+            end
+            @test rate(par(c, 0.2; frequency = 4)) ≈ 5 * (1.04^0.2 - 1) atol = 1.0e-15
+            # a first-period maturity whose reciprocal rounds to an integer is quoted at that
+            # frequency over the maturity itself, so the flat curve's rate still comes back
+            y = par(Yield.Constant(0.1), 0.333333333; frequency = 1)
+            @test y.compounding == Periodic(3)
+            @test rate(y) ≈ 3 * (1.1^(1 / 3) - 1) atol = 1.0e-15
+            # derivatives through the curve
+            slope = ForwardDiff.derivative(x -> rate(par(Yield.Constant(Continuous(x)), 1 // 2; frequency = Periodic(1))), 0.0)
+            @test slope ≈ 1.0 atol = 1.0e-15
+            # zero and negative rates
+            @test rate(par(Yield.Constant(0.0), 10)) == 0.0
+            @test rate(par(Yield.Constant(-0.01), 10; frequency = 1)) ≈ -0.01 atol = 1.0e-15
         end
     end
 

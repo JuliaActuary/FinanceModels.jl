@@ -117,6 +117,8 @@ Calculate the par yield for maturity `time` for the given `curve` and `frequency
 
 If `time` is shorter than one regular coupon period (e.g. `time=0.5` with `frequency=1`), the single stub payment implies a compounding frequency of `1/time`: the result is quoted as `Periodic(1/time)` when `1/time` is a (near-)integer, and otherwise an `ArgumentError` is thrown because the implied frequency cannot be represented as a `Periodic` rate.
 
+If `time` is a whole number of coupon periods, the par yield is the level coupon that prices the bond at par, `(1 - DF(T)) / Σᵢ DF(tᵢ)` per period, and no root search is needed.
+
 If `time` is longer than one coupon period but not a whole number of periods, the schedule has a short first stub which accrues its actual length (see `Bond.coupon_times`); the result is the internal rate of return of the par-priced true-accrual schedule, quoted as `Periodic(frequency)` — so `par` of a flat curve recovers the curve's rate at any maturity. On such stub schedules this yield quote differs from the annualized par *coupon* `c` solving `c·Σᵢ δᵢ·DF(tᵢ) + DF(T) = 1`, which is what `InterestRateSwap` uses for its fixed leg.
 
 # Examples
@@ -125,52 +127,25 @@ If `time` is longer than one coupon period but not a whole number of periods, th
 julia> c = Yield.Constant(0.04);
 
 julia> par(c,4)
-Periodic(0.03960780543711406, 2)
+Periodic(0.03960780543711394, 2)
 
 julia> par(c,4;frequency=1)
-Periodic(0.040000000000000036, 1)
+Periodic(0.04000000000000001, 1)
 
 julia> par(c,0.6;frequency=4)
-Periodic(0.039413626195875295, 4)
+Periodic(0.03941362619587515, 4)
 
 julia> par(c,0.2;frequency=4)
-Periodic(0.039374942589460726, 5)
+Periodic(0.0393749425894609, 5)
 
 julia> par(c,2.5)
-Periodic(0.03960780543711406, 2)
+Periodic(0.03960780543711396, 2)
 ```
 """
 function par(curve, time; frequency = 2)
     frequency = __frequency(frequency).frequency
     coup_times = coupon_times(time, frequency)
-    mat_disc = discount(curve, time)
-    coupon_pv = sum(discount(curve, t) for t in coup_times)
     Δt = step(coup_times)
-    r = (1 - mat_disc) / coupon_pv
-
-    # A maturity that is not a whole number of periods leaves a short first stub
-    # which accrues its actual length: such schedules pay `c·δᵢ` with the
-    # annualized coupon `c` solving the true-accrual par condition, so the IRR
-    # below is that of the correctly-accrued par-priced bond. Whole-period
-    # schedules pay `r` every period (the historical construction, unchanged).
-    stub = length(coup_times) > 1 && !__regular_schedule(time, frequency)
-    c = stub ? __par_coupon(curve, time, frequency) : r
-
-    # Build cash flows: initial outflow of -1, then coupons, final coupon+principal 1+coupon
-    n = length(coup_times)
-    cfs = Vector{typeof(r)}(undef, n + 1)
-    times = Vector{typeof(Δt)}(undef, n + 1)
-
-    cfs[1] = -one(r)
-    times[1] = zero(Δt)
-
-    @inbounds for i in 1:n
-        coup = stub ? c * (i == 1 ? first(coup_times) : 1 / frequency) : r
-        cfs[i + 1] = i == n ? 1 + coup : coup
-        times[i + 1] = coup_times[i]
-    end
-
-    r = FinanceCore.internal_rate_of_return(cfs, times)
     frequency_inner = 1 / Δt
     if !isinteger(round(frequency_inner, digits = 8))
         throw(
@@ -179,6 +154,32 @@ function par(curve, time; frequency = 2)
             )
         )
     end
-    r = convert(Periodic(frequency_inner), r)
-    return r
+    compounding = Periodic(frequency_inner)
+    if length(coup_times) > 1 && !__regular_schedule(time, frequency)
+        return convert(compounding, __par_stub_yield(curve, time, frequency, coup_times))
+    end
+    # Whole periods (or one payment at `time`): the bond pays the same `r` at the end of every
+    # period of length `Δt` and is priced at par, so `r` is its yield per period. It is quoted from
+    # its force over `Δt`, because the check above accepts a `1/Δt` within 5e-9 of the frequency.
+    r = (1 - discount(curve, time)) / sum(t -> discount(curve, t), coup_times)
+    return convert(compounding, Continuous(log1p(r) / Δt))
+end
+
+# The yield of the par-priced bond whose maturity is not a whole number of periods. Its short
+# first stub accrues its actual length: the bond pays `c·δᵢ` with the annualized coupon `c` of the
+# true-accrual par condition (`__par_coupon`), and the yield is the internal rate of return of
+# those payments, which has no closed form.
+function __par_stub_yield(curve, time, frequency, coup_times)
+    c = __par_coupon(curve, time, frequency)
+    n = length(coup_times)
+    cfs = Vector{typeof(c)}(undef, n + 1)
+    times = Vector{eltype(coup_times)}(undef, n + 1)
+    cfs[1] = -one(c)
+    times[1] = zero(eltype(coup_times))
+    @inbounds for i in 1:n
+        coup = c * (i == 1 ? first(coup_times) : 1 / frequency)
+        cfs[i + 1] = i == n ? 1 + coup : coup
+        times[i + 1] = coup_times[i]
+    end
+    return FinanceCore.internal_rate_of_return(cfs, times)
 end
