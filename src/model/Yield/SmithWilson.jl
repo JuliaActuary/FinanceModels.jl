@@ -16,7 +16,7 @@ To calibrate a curve, you generally want to construct the object without the `u`
 Positional arguments to construct a curve:
 - A curve can be with `u` is the timepoints coming from the calibration, and `qb` is the internal parameterization of the curve that ensures that the calibration is correct. Users may prefer the other constructors but this mathematical constructor is also available.
 
-The curve keeps its own copies of `u` and `qb`, as read-only vectors: it stores terms computed from them, so they cannot be written to afterwards. To change one, rebuild the curve, with the constructor or with `Accessors.@set` (`@set curve.α = 0.2`, `@set curve.qb[1] = 0.5`).
+The curve keeps its own copies of `u` and `qb`, as read-only vectors: it stores terms computed from `u`, so they cannot be written to afterwards. To change a parameter, rebuild the curve, with the constructor or with `Accessors.@set` (`@set curve.α = 0.2`, `@set curve.qb[1] = 0.5`). Two curves are equal (`==`, `isequal`) when `u`, `qb`, `ufr` and `α` are.
 
 Required keyword arguments:
 
@@ -49,25 +49,27 @@ struct SmithWilson{TU <: AbstractVector, TQb <: AbstractVector, U, A, K <: Abstr
     qb::TQb
     ufr::U
     α::A
-    # Per knot, the parts of `__H(α, uᵢ, t)·qbᵢ` that do not depend on `t` (see `__smith_wilson_s`).
+    # Per knot, the parts of `__H(α, uᵢ, t)` that do not depend on `t` (see `__smith_wilson_s`).
     _knots::K
 
     # The inner constructor checks that the vector lengths match, stores the ufr as a continuous
-    # number, and copies `u` and `qb` into read-only vectors: `_knots` is computed from them here,
-    # so a later write to either would leave it stale.
+    # number, and keeps `u` and `qb` as read-only vectors of its own: `_knots` is computed from `u`
+    # here, so a later write to it would leave them stale, and `qb` is owned alike.
     function SmithWilson(u::AbstractVector, qb::AbstractVector, ufr, α::A) where {A}
         if length(u) != length(qb)
             throw(ArgumentError("SmithWilson: u and qb must have equal lengths, got $(length(u)) and $(length(qb))"))
         end
         z = __continuous(ufr)
-        u, qb = ReadOnlyVector(collect(u)), ReadOnlyVector(collect(qb))
-        knots = [(α * uᵢ * qbᵢ, sinh(-α * uᵢ) * qbᵢ, exp(-α * uᵢ) * qbᵢ) for (uᵢ, qbᵢ) in zip(u, qb)]
+        u, qb = __owned(u), __owned(qb)
+        knots = [(α * uᵢ, sinh(-α * uᵢ), exp(-α * uᵢ)) for uᵢ in u]
         return new{typeof(u), typeof(qb), typeof(z), A, typeof(knots)}(u, qb, z, α, knots)
     end
 end
 
 # `_knots` is derived: the properties are the constructor's arguments, and reconstruction (by
-# `Accessors.@set`, for one) goes through the constructor, which computes it again.
+# `Accessors.@set`, for one) goes through the constructor, which computes it again. As for the knot
+# curves, a patch to `_knots` or to an unknown key is a MethodError, and
+# `setproperties(sw, getproperties(sw)) == sw`.
 Base.propertynames(sw::SmithWilson, private::Bool = false) =
     private ? fieldnames(typeof(sw)) : (:u, :qb, :ufr, :α)
 Accessors.ConstructionBase.getproperties(sw::SmithWilson) = (; sw.u, sw.qb, sw.ufr, sw.α)
@@ -76,12 +78,24 @@ Accessors.ConstructionBase.setproperties(sw::SmithWilson, patch::NamedTuple) =
     __reconstruct_smith_wilson(; merge(Accessors.ConstructionBase.getproperties(sw), patch)...)
 Accessors.ConstructionBase.constructorof(::Type{<:SmithWilson}) = (u, qb, ufr, α, _...) -> SmithWilson(u, qb, ufr, α)
 
+# Structural equality on the construction inputs, from which `_knots` is rebuilt. `isequal` is
+# fieldwise so that `isequal(a, b)` implies `hash(a) == hash(b)`.
+Base.:(==)(a::SmithWilson, b::SmithWilson) = a.u == b.u && a.qb == b.qb && a.ufr == b.ufr && a.α == b.α
+Base.isequal(a::SmithWilson, b::SmithWilson) =
+    isequal(a.u, b.u) && isequal(a.qb, b.qb) && isequal(a.ufr, b.ufr) && isequal(a.α, b.α)
+Base.hash(sw::SmithWilson, h::UInt) = hash(sw.α, hash(sw.ufr, hash(sw.qb, hash(sw.u, hash(:SmithWilson, h)))))
+
+# Print the construction call, which rebuilds an equal curve.
 function Base.show(io::IO, sw::SmithWilson)
     print(io, "Yield.SmithWilson(")
     show(io, collect(sw.u))
     print(io, ", ")
     show(io, collect(sw.qb))
-    return print(io, "; ufr = ", sw.ufr, ", α = ", sw.α, ")")
+    print(io, "; ufr = ")
+    show(io, sw.ufr)
+    print(io, ", α = ")
+    show(io, sw.α)
+    return print(io, ")")
 end
 
 
@@ -105,14 +119,16 @@ function SmithWilson(times::AbstractVector, cashflows::AbstractMatrix, prices::A
 end
 
 # D(t) = exp(-ufr·t)·(1 + s(t)) with s(t) = Σ __H(α, uᵢ, t)·qbᵢ (0 at t = 0), accumulated in a loop.
-# A knot's term is
+# A knot's kernel is
 #
-#   uᵢ < t:  (α·uᵢ + exp(-α·t)·sinh(-α·uᵢ))·qbᵢ = aᵢ + exp(-α·t)·sᵢ
-#   uᵢ ≥ t:  (α·t + exp(-α·uᵢ)·sinh(-α·t))·qbᵢ = α·t·qbᵢ + sinh(-α·t)·eᵢ
+#   uᵢ < t:  α·uᵢ + exp(-α·t)·sinh(-α·uᵢ) = aᵢ + exp(-α·t)·sᵢ
+#   uᵢ ≥ t:  α·t + exp(-α·uᵢ)·sinh(-α·t) = α·t + eᵢ·sinh(-α·t)
 #
-# with (aᵢ, sᵢ, eᵢ) = (α·uᵢ·qbᵢ, sinh(-α·uᵢ)·qbᵢ, exp(-α·uᵢ)·qbᵢ) stored in `_knots`, so a discount
-# factor takes one `exp` and one `sinh` however many knots there are, where calling `__H` took both
-# for every knot. Fitted to arbitrary prices, 1 + s can be negative, and so can the discount factor.
+# with (aᵢ, sᵢ, eᵢ) = (α·uᵢ, sinh(-α·uᵢ), exp(-α·uᵢ)) stored in `_knots`, so a discount factor takes
+# one `exp` and one `sinh` however many knots there are, where calling `__H` took both for every
+# knot. These are `__H`'s operations in its order, and qbᵢ multiplies the kernel last, as it did, so
+# the sum is `__H`'s to the bit. Fitted to arbitrary prices, 1 + s can be negative, and so can the
+# discount factor.
 function __smith_wilson_s(sw::SmithWilson, t)
     αt = sw.α * t
     decay, growth = exp(-αt), sinh(-αt)
@@ -123,8 +139,8 @@ function __smith_wilson_s(sw::SmithWilson, t)
     return s
 end
 Base.@propagate_inbounds function __smith_wilson_term(sw, i, t, αt, decay, growth)
-    a, s, e = sw._knots[i]
-    return sw.u[i] < t ? a + decay * s : αt * sw.qb[i] + growth * e
+    a, sh, e = sw._knots[i]
+    return (sw.u[i] < t ? a + decay * sh : αt + e * growth) * sw.qb[i]
 end
 
 function FinanceCore.discount(sw::SmithWilson, t)

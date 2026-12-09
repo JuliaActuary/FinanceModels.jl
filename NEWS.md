@@ -6,18 +6,20 @@
 
 A Smith–Wilson discount factor is `exp(-ufr·t)·(1 + Σᵢ H(uᵢ, t)·qbᵢ)`, and the kernel `H` took an
 `exp` and a `sinh` for every knot on every call. The curve now stores, per knot, the three parts of
-`H(uᵢ, t)·qbᵢ` that do not depend on `t`, so a discount factor takes one `exp` and one `sinh`
-however many knots there are. Values agree with the previous ones to rounding (1e-15, relative).
+`H(uᵢ, t)` that do not depend on `t`, so a discount factor takes one `exp` and one `sinh` however
+many knots there are. It performs the kernel's operations in the kernel's order, so the values are
+the previous ones to the bit where the curve and the time have the same number type. (A `Float32`
+curve read at a `Float64` time now computes its knot terms in `Float32`.)
 
 | Knots | `discount(curve, t)` | Present value of 100 cashflows |
 |---|---|---|
-| 5 | 30 ns → 12 ns | 3.1 μs → 1.1 μs |
-| 20 | 103 ns → 17 ns | 11.4 μs → 1.5 μs |
-| 60 | 306 ns → 34 ns | 31.7 μs → 3.5 μs |
+| 5 | 27 ns → 10 ns | 2.8 μs → 1.1 μs |
+| 20 | 92 ns → 15 ns | 10.3 μs → 1.7 μs |
+| 60 | 275 ns → 34 ns | 28.3 μs → 3.5 μs |
 
 `zero`, `forward` and `discount(curve, from, to)` use the same sum. A fit takes as long as before.
 
-**The curve owns `u` and `qb`.** Because it stores terms computed from them, the constructor
+**The curve owns `u` and `qb`.** Because it stores terms computed from `u`, the constructor
 copies both vectors, and `curve.u` and `curve.qb` are read-only views of the copies (as the knot
 vectors of the spline curves are):
 
@@ -26,6 +28,8 @@ vectors of the spline curves are):
   `Accessors.@set curve.α = 0.2` or `@set curve.qb[1] = 0.5`, which compute the stored terms again.
 - `typeof(curve)` has a fifth parameter, the type of the stored terms, and its vector parameters
   are `FinanceModels.ReadOnlyVector`s. `curve.u == u` and `curve.qb == qb` hold as before.
+- Two curves are equal (`==`, `isequal`, and so `hash`) when their `u`, `qb`, `ufr` and `α` are.
+  They were equal only when they shared the same `u` and `qb` vectors, which a copy no longer does.
 - A curve prints as its constructor call: `Yield.SmithWilson([5.0, 7.0], [2.3, -1.2]; ufr = 0.03,
   α = 0.1)`.
 
