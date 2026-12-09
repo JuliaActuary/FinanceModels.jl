@@ -614,9 +614,7 @@ cashflows_timepoints(qs) = __cashflows_timepoints(map(q -> collect(q), qs))
 function __cashflows_timepoints(cfs)
     # A time of -0.0 is the instant 0.0; adding zero makes it so for `unique` and the lookup.
     timepoint(cf) = cf.time + zero(cf.time)
-    times = map(cfs) do cf
-        map(timepoint, cf)
-    end |> Iterators.flatten |> unique |> sort!
+    times = sort!(unique!([timepoint(cf) for contract_cashflows in cfs for cf in contract_cashflows]))
     row = Dict(zip(times, eachindex(times)))
 
     # Keep the amounts' numeric type (BigFloat, dual numbers), but sum in floating point:
