@@ -1,5 +1,22 @@
 # FinanceModels.jl release notes
 
+## v7.6.0
+
+### `par` on whole coupon periods is computed directly
+
+`par(curve, time; frequency)` built the cashflows of the par-priced bond and solved for their
+internal rate of return. When `time` is a whole number of coupon periods, or within the first
+period, that rate is the bond's level coupon, `(1 - DF(T)) / Σᵢ DF(tᵢ)` per period, and `par` now
+returns it without the root search or the two cashflow vectors. A 2-year semiannual par yield on a
+Svensson curve takes 0.16 μs where it took 0.24 μs, a 30-year one 0.80 μs where it took 1.48 μs,
+and neither allocates.
+
+Values move by the root search's tolerance, at most 5e-15 over 770 combinations of curve,
+frequency and maturity: `par(Yield.Constant(0.04), 4; frequency = 1)` is
+`Periodic(0.04000000000000001, 1)`, where it was `Periodic(0.040000000000000036, 1)`. A maturity
+with a short first stub (`par(curve, 2.3)`) still needs the root search, and its values are
+unchanged.
+
 ## v7.5.0
 
 ### Nelson–Siegel and Svensson fits search from several starts
