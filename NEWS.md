@@ -17,6 +17,20 @@ frequency and maturity: `par(Yield.Constant(0.04), 4; frequency = 1)` is
 with a short first stub (`par(curve, 2.3)`) still needs the root search, and its values are
 unchanged.
 
+### Least-squares fits allocate less
+
+Each accepted step of a `Fit.LeastSquares` search solved for the undamped Gauss–Newton step with
+`qr(J, ColumnNorm()) \ f`, and on a 12 × 6 Jacobian that solve allocated 51 KiB each time, most of
+it LAPACK workspace. It is now one call of LAPACK's `gelsy!`, the same pivoted complete orthogonal
+factorization at the same rank tolerance, which allocates 3 KiB. The two solves agree to rounding,
+and the eight fits compared (Nelson–Siegel, Svensson and spline fits of several kinds of quote)
+returned identical models.
+
+A default Svensson fit of twelve zero-coupon quotes allocates 6.9 MiB where it allocated 60 MiB,
+one of twelve constant-maturity yields 7.5 MiB where it allocated 71 MiB, and a Nelson–Siegel fit
+0.7 MiB where it allocated 7 MiB. With less garbage to collect the fits are faster: the median time
+of those Svensson fits went from 8.0 to 5.1 ms and from 27 to 24 ms.
+
 ## v7.5.0
 
 ### Nelson–Siegel and Svensson fits search from several starts

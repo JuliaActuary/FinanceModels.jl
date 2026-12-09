@@ -128,3 +128,34 @@ include("helpers/least_squares_setup.jl")   # `lsq_index`, `LsqOpaque`, `zr`, `e
         @test_throws FitConvergenceError fit(Yield.NelsonSiegelSvensson(), zq(truth), Fit.LeastSquares())
     end
 end
+
+@testset "the Gauss–Newton step's minimum-norm solve" begin
+    # LAPACK's `gelsy!` gives the solution of the pivoted QR's `\`, at full rank and short of it
+    using LinearAlgebra, Random
+    solve = FinanceModels.__min_norm_solve
+    reference(J, f) = qr(J, ColumnNorm()) \ f
+    rng = Xoshiro(1)
+    for (m, n) in ((12, 6), (6, 6), (3, 6), (1, 6), (40, 4), (5, 1)), case in (:full, :duplicate, :zero, :nearly)
+        J, f = randn(rng, m, n), randn(rng, m)
+        case == :duplicate && n > 1 && (J[:, 2] .= J[:, 1])
+        case == :zero && (J[:, end] .= 0)
+        case == :nearly && n > 2 && (J[:, 3] .= J[:, 1] .+ 1.0e-13 .* J[:, 2])
+        J0, f0 = copy(J), copy(f)
+        x = solve(J, f)
+        @test x isa Vector{Float64} && length(x) == n
+        @test x ≈ reference(J, f) rtol = 1.0e-12
+        @test J == J0 && f == f0
+    end
+    # the rank cutoff is the pivoted QR's, min(m, n)·eps of the largest direction: a direction at
+    # the cutoff is kept, and one below it is dropped
+    for (d, x₂) in ((2 * eps(), 1.0), (eps(), 0.0))
+        J = zeros(12, 2)
+        J[1, 1], J[2, 2] = 1.0, d
+        f = zeros(12)
+        f[2] = d
+        @test solve(J, f) == [0.0, x₂] == reference(J, f)
+    end
+    # other element types take the pivoted QR itself
+    Jb, fb = big.(randn(rng, 6, 3)), big.(randn(rng, 6))
+    @test solve(Jb, fb) == reference(Jb, fb)
+end
