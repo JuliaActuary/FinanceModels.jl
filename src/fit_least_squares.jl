@@ -161,11 +161,12 @@ function __price_move(J, δ, sizes)
     return worst
 end
 
-# The minimum-norm least-squares solution of `J x ≈ f`, from a complete orthogonal factorization with
-# column pivoting: what `qr(J, ColumnNorm()) \ f` computes, at the same rank tolerance. For LAPACK's
-# element types its driver `gelsy!` does the whole solve. The `\` of a pivoted QR applies `Q'` with
-# a routine that asks for a workspace of 51 KiB for a 12 × 6 Jacobian, on every call, and the search
-# solves once per accepted step of every start.
+# The least-squares solution of `J x ≈ f` that `qr(J, ColumnNorm()) \ f` gives. For LAPACK's element
+# types that is the minimum-norm solution, from a complete orthogonal factorization with column
+# pivoting that drops the directions below `min(m, n)·eps` of the largest, and LAPACK's driver
+# `gelsy!` computes it in one call with the same tolerance. The `\` of a pivoted QR allocates 51 KiB
+# for a 12 × 6 Jacobian (33 KiB of it the workspace LAPACK asks for to apply `Q'`), on every call,
+# and the search solves once per accepted step of every start.
 function __min_norm_solve(J::Matrix{T}, f::Vector{T}) where {T <: LinearAlgebra.BlasFloat}
     x, _ = LinearAlgebra.LAPACK.gelsy!(copy(J), copy(f), min(size(J)...) * eps(real(T)))
     return x

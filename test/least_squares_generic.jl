@@ -146,6 +146,15 @@ end
         @test x ≈ reference(J, f) rtol = 1.0e-12
         @test J == J0 && f == f0
     end
+    # the rank cutoff is the pivoted QR's, min(m, n)·eps of the largest direction: a direction at
+    # the cutoff is kept, and one below it is dropped
+    for (d, x₂) in ((2 * eps(), 1.0), (eps(), 0.0))
+        J = zeros(12, 2)
+        J[1, 1], J[2, 2] = 1.0, d
+        f = zeros(12)
+        f[2] = d
+        @test solve(J, f) == [0.0, x₂] == reference(J, f)
+    end
     # other element types take the pivoted QR itself
     Jb, fb = big.(randn(rng, 6, 3)), big.(randn(rng, 6))
     @test solve(Jb, fb) == reference(Jb, fb)
