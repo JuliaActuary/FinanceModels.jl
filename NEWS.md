@@ -45,6 +45,55 @@ times can have a narrower element type than before (a `Vector{Real}` where it wa
 for quotes whose payment times are of different number types, such as an integer-maturity
 zero-coupon quote beside a par quote).
 
+### `Yield.SmithWilson`: faster discount factors, and vectors the curve owns
+
+A Smith–Wilson discount factor is `exp(-ufr·t)·(1 + Σᵢ H(uᵢ, t)·qbᵢ)`, and the kernel `H` took an
+`exp` and a `sinh` for every knot on every call. The curve now stores, per knot, the three parts of
+`H(uᵢ, t)` that do not depend on `t`, so a discount factor takes one `exp` and one `sinh` however
+many knots there are. It performs the kernel's operations in the kernel's order, so the values are
+the previous ones to the bit where the curve and the time have the same number type. (A `Float32`
+curve read at a `Float64` time now computes its knot terms in `Float32`.)
+
+| Knots | `discount(curve, t)` | Present value of 100 cashflows |
+|---|---|---|
+| 5 | 27 ns → 10 ns | 2.8 μs → 1.1 μs |
+| 20 | 92 ns → 15 ns | 10.3 μs → 1.7 μs |
+| 60 | 275 ns → 34 ns | 28.3 μs → 3.5 μs |
+
+`zero`, `forward` and `discount(curve, from, to)` use the same sum. A fit takes as long as before.
+
+**The curve owns `u` and `qb`.** Because it stores terms computed from `u`, the constructor
+copies both vectors, and `curve.u` and `curve.qb` are read-only views of the copies (as the knot
+vectors of the spline curves are):
+
+- Writing to the vector that was passed in no longer changes the curve, and `curve.qb[1] = x`
+  throws a `CanonicalIndexError`. To change a curve, rebuild it: with the constructor, or with
+  `Accessors.@set curve.α = 0.2` or `@set curve.qb[1] = 0.5`, which compute the stored terms again.
+- `typeof(curve)` has a fifth parameter, the type of the stored terms, and its vector parameters
+  are `FinanceModels.ReadOnlyVector`s. `curve.u == u` and `curve.qb == qb` hold as before.
+- Two curves are equal (`==`, `isequal`, and so `hash`) when their `u`, `qb`, `ufr` and `α` are.
+  They were equal only when they shared the same `u` and `qb` vectors, which a copy no longer does.
+- A curve prints as its constructor call: `Yield.SmithWilson([5.0, 7.0], [2.3, -1.2]; ufr = 0.03,
+  α = 0.1)`.
+
+The EIOPA curves (`EIOPA.calculate`, `EIOPA.publication`) do not use this type and are unchanged.
+
+### Discount-factor blends: faster discount factors, zero rates and forwards
+
+A `Yield.Blend` in `Yield.DiscountFactors()` space computed the mixture's discount factor and its
+log-discount together on every query and returned one of them. `discount` now computes only the
+discount factor, and `zero`, `forward` and the log-discount only the logarithm, from the same
+shares and reference curve; `discount(blend, from, to)` computes the logarithms only where a
+discount factor is not a normal float. The values are bit-for-bit the previous ones.
+
+For a blend of a Nelson–Siegel–Svensson curve and a constant rate (and, in the second row, a
+linear spline) with number weights:
+
+| Curves | `discount(b, t)` | `zero(b, t)` | forward | `discount(b, from, to)` | Present value of 60 cashflows |
+|---|---|---|---|---|---|
+| 2 | 82 → 24 ns | 81 → 33 ns | 103 → 78 ns | 137 → 42 ns | 3.3 → 1.8 μs |
+| 3 | 79 → 37 ns | 80 → 47 ns | 190 → 163 ns | 197 → 78 ns | 4.3 → 2.3 μs |
+
 ## v7.5.0
 
 ### Nelson–Siegel and Svensson fits search from several starts

@@ -194,6 +194,37 @@ include("helpers/discount_only_curves.jl")   # `__HalfFlatCurve`, `__NegativeDis
         @test discount(Yield.Blend(lin, ns, 0.3, DF), Inf) == 0.0
     end
 
+    @testset "discount factors: D and L are computed apart, from the same terms" begin
+        # `discount` computes only the mixture's D, the log-discount and the forward only its L, and
+        # an interval the ratio of the Ds: each has to agree with the others
+        blends = (
+            Yield.Blend((lin, ns), (0.3, 0.7), DF), Yield.Blend((lin, ns, a), (0.2, 0.5, 0.3), DF),
+            Yield.Blend([b, a, b], [0.2, 0.5, 0.3], DF), Yield.Blend((a, b), (0.0, 1.0), DF),
+            # a small share on the reference curve: L takes its log-sum-exp branch from t ≈ 0.16,
+            # here also with a curve of zero weight
+            Yield.Blend((flat(0.01), flat(5.0)), (0.1, 0.9), DF),
+            Yield.Blend((flat(0.01), flat(5.0), flat(2.0)), (0.1, 0.9, 0.0), DF),
+        )
+        for m in blends, t in (0.0, 0.5, 1.0, 7.3, 40.0)
+            D = discount(m, t)
+            @test L(m, t) ≈ -log(D) atol = 1.0e-14
+            @test discount(m, 0.5, t) === D / discount(m, 0.5)
+            @test Yield.__log_interval(m, 0.5, t) === L(m, t) - L(m, 0.5)
+            @test rate(Yield.instantaneous_forward(m, t)) ≈ ForwardDiff.derivative(s -> L(m, s), t) rtol = 1.0e-12
+        end
+        # the derivatives in a weight, at zero and inside, in both branches of L
+        for w0 in (0.0, 0.1, 0.6), t in (0.1, 1.0, 7.3)
+            m(w) = Yield.Blend((flat(0.01), flat(5.0)), (w, 1 - w), DF)
+            @test ForwardDiff.derivative(w -> L(m(w), t), w0) ≈ ForwardDiff.derivative(w -> -log(discount(m(w), t)), w0) rtol = 1.0e-13
+        end
+        # an interval past a discount factor that overflows takes the log-discounts: D(t) is
+        # (e^{800t} + 1)/2, so the interval from 0.5 to 1 is e^400 to double precision, and the
+        # error is the conditioning of an L of 800
+        over = Yield.Blend((flat(-800.0), flat(0.0)), (0.5, 0.5), DF)
+        @test discount(over, 1.0) == Inf
+        @test discount(over, 0.5, 1.0) ≈ exp(400.0) rtol = 8 * 800 * eps()
+    end
+
     @testset "discount factors" begin
         m = Yield.Blend(lin, ns, 0.3, DF)
         cfs, times = [5.0, 5.0, 105.0], [1.0, 2.5, 7.0]
