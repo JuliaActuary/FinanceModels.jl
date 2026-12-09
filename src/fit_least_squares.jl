@@ -161,6 +161,17 @@ function __price_move(J, δ, sizes)
     return worst
 end
 
+# The minimum-norm least-squares solution of `J x ≈ f`, from a complete orthogonal factorization with
+# column pivoting: what `qr(J, ColumnNorm()) \ f` computes, at the same rank tolerance. For LAPACK's
+# element types its driver `gelsy!` does the whole solve. The `\` of a pivoted QR applies `Q'` with
+# a routine that asks for a workspace of 51 KiB for a 12 × 6 Jacobian, on every call, and the search
+# solves once per accepted step of every start.
+function __min_norm_solve(J::Matrix{T}, f::Vector{T}) where {T <: LinearAlgebra.BlasFloat}
+    x, _ = LinearAlgebra.LAPACK.gelsy!(copy(J), copy(f), min(size(J)...) * eps(real(T)))
+    return x
+end
+__min_norm_solve(J, f) = qr(J, ColumnNorm()) \ f
+
 const __LSQ_FLAT = 1.0e-12       # a relative change of the sum of squares that is rounding
 const __LSQ_STEP = 1.0e-12       # the search ends at a Gauss–Newton step that moves no price by more than this of its size
 const __LSQ_PATIENCE = 10        # or after this many steps without a clearly smaller one, once the sum of squares is flat
@@ -219,7 +230,7 @@ function __levenberg_marquardt(r::R, θ::Vector{T}, cfg::C, bounds, prices, floo
     # rounding of the largest until it moves.
     widen!(D, J) = (c = __column_norms(J); D .= max.(D, c, eps(T) * maximum(c)); D)
     widen!(D, J)
-    gauss_newton(f, J) = __price_move(J, qr(J, ColumnNorm()) \ f, max.(__quote_size.(prices, f), floor))
+    gauss_newton(f, J) = __price_move(J, __min_norm_solve(J, f), max.(__quote_size.(prices, f), floor))
     step = least = gauss_newton(f, J)
     waited = 0
     A = Matrix{T}(undef, m + n, n)
