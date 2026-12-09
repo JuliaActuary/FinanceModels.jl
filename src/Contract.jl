@@ -606,8 +606,12 @@ julia> FinanceModels.cashflows_timepoints(ParYield.([0.04,0.02,0.04],[1,4,4]))
 ([0.02 0.01 0.02; 1.02 0.01 0.02; … ; 0.0 0.01 0.02; 0.0 1.01 1.02], [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0])
 ```
 """
-function cashflows_timepoints(qs)
-    cfs = map(q -> collect(q), qs)
+cashflows_timepoints(qs) = __cashflows_timepoints(map(q -> collect(q), qs))
+
+# `cfs` holds each contract's cashflows. `collect` of a contract takes its element type from the
+# cashflows it receives, which inference does not see through, so the matrix is assembled here,
+# behind a call that knows the vectors' concrete type.
+function __cashflows_timepoints(cfs)
     # A time of -0.0 is the instant 0.0; adding zero makes it so for `unique` and the lookup.
     timepoint(cf) = cf.time + zero(cf.time)
     times = map(cfs) do cf
@@ -620,7 +624,7 @@ function cashflows_timepoints(qs)
     # quote set carries no amount type, and there is no curve here to type the zero matrix by
     # (unlike an empty present value), so it is Float64.
     amounts = [cf.amount for contract_cashflows in cfs for cf in contract_cashflows]
-    m = zeros(__float_eltype(amounts), length(times), length(qs))
+    m = zeros(__float_eltype(amounts), length(times), length(cfs))
 
     for (q, contract_cashflows) in enumerate(cfs), cf in contract_cashflows
         m[row[timepoint(cf)], q] += cf.amount

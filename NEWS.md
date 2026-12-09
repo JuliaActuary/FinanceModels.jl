@@ -1,5 +1,17 @@
 # FinanceModels.jl release notes
 
+## v7.5.1
+
+### Smith–Wilson fits of coupon quotes assemble their cashflow matrix faster
+
+`fit(Yield.SmithWilson(…), quotes)` first lays the quotes' cashflows out as a matrix
+(`FinanceModels.cashflows_timepoints`). `collect` of a contract takes its element type from the
+cashflows it receives, which the compiler cannot infer, so every cashflow in that step was handled
+through run-time dispatch. The matrix is now assembled behind a function call that knows the
+cashflows' type. For twelve par-yield quotes out to 30 years that step takes 6.4 μs and 148
+allocations, where it took 31.7 μs and 1,492, and the whole fit takes 36 μs, where it took 61 μs.
+Zero-coupon quotes, with one cashflow each, take as long as before. The results are unchanged.
+
 ## v7.5.0
 
 ### Nelson–Siegel and Svensson fits search from several starts
