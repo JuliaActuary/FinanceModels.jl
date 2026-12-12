@@ -77,6 +77,10 @@ they come from the implicit function theorem at the solution, not from solver
 iterations. Nested dual numbers, or a `family` that closes over dual numbers, throw
 an `ArgumentError`.
 
+`ZCBPrice`, `ZCBYield`, `CMTYield` and `OISYield`, and `ParYield` at a maturity of whole
+coupon periods, have the quote in closed form, from the curve's discount factors; for them
+`guess` and `bracket` are not used. Every other family, a closure included, is solved.
+
 # Examples
 
 ```julia-repl
@@ -92,6 +96,12 @@ true
 See also [`par`](@ref).
 """
 function implied_quote(curve, family::F, maturity; guess = 0.0, bracket = (-0.5, 1.0)) where {F}
+    x = __closed_form_quote(curve, family, maturity)
+    if x !== nothing
+        # as for a solved quote
+        __ad_depth(x) <= 1 || throw(ArgumentError("implied_quote supports first-order ForwardDiff derivatives only; nested dual numbers are not supported"))
+        return x
+    end
     primal = __PrimalCurve(curve)
     residual(c, x) = (q = family(x, maturity); FinanceCore.present_value(c, q.instrument) - q.price)
     # the size of the quote's price and value, whatever its notional
@@ -108,6 +118,50 @@ function implied_quote(curve, family::F, maturity; guess = 0.0, bracket = (-0.5,
         g, g_primal, guess; bracket, scale, who = "implied_quote",
         hint = "implied_quote differentiates through the curve only, not through `family` or `guess`."
     )
+end
+
+# The quote of a standard family in closed form, the exact inverse of its constructor's price on
+# the value of its instrument, or `nothing` where it is solved for. A maturity that is a dual number
+# moves the instrument's payment dates, and is solved for, as before.
+__closed_form_quote(curve, family, maturity) = nothing
+function __closed_form_quote(curve, ::typeof(ZCBPrice), maturity)
+    __ad_depth(maturity) == 0 || return nothing
+    return FinanceCore.present_value(curve, ZCBPrice(0.0, maturity).instrument)
+end
+function __closed_form_quote(curve, family::typeof(ZCBYield), maturity)
+    __ad_depth(maturity) == 0 && maturity > 0 || return nothing
+    return __zero_coupon_yield(curve, family, maturity)
+end
+# CMT and OIS quotes of a year or less pay once at maturity, at the price `discount(yield,
+# maturity)`, as `ZCBYield` does; longer ones are par bonds paying twice a year and once a year.
+function __closed_form_quote(curve, family::typeof(CMTYield), maturity)
+    __ad_depth(maturity) == 0 && maturity > 0 || return nothing
+    return maturity <= 1 ? __zero_coupon_yield(curve, family, maturity) : __par_quote(curve, maturity, 2)
+end
+function __closed_form_quote(curve, family::typeof(OISYield), maturity)
+    __ad_depth(maturity) == 0 && maturity > 0 || return nothing
+    return maturity <= 1 ? __zero_coupon_yield(curve, family, maturity) : __par_quote(curve, maturity, 1)
+end
+function __closed_form_quote(curve, ::typeof(ParYield), maturity)
+    __ad_depth(maturity) == 0 && maturity > 0 || return nothing
+    return __par_quote(curve, maturity, 2)
+end
+
+# The quoted yield `y` whose price `discount(y, T) = exp(-T·log(1 + y))` is the value `D` of the
+# family's instrument, which pays 1 at `T` whatever the quote: `y = exp(-log(D) / T) - 1`.
+function __zero_coupon_yield(curve, family, maturity)
+    D = FinanceCore.present_value(curve, family(0.0, maturity).instrument)
+    return expm1(-log(D) / maturity)
+end
+
+# The par yield, `frequency` times the coupon per period that prices the bond at 1: a bond with no
+# short first stub pays `y / frequency` at each coupon time and 1 at maturity, so
+# `y = frequency·(1 - D(T)) / Σᵢ D(tᵢ)`. A maturity that is not a whole number of periods has a
+# stub, whose coupon `ParYield` sets from the yield itself, and is solved for.
+function __par_quote(curve, maturity, frequency)
+    __regular_schedule(maturity, frequency) || return nothing
+    ts = coupon_times(maturity, frequency)
+    return frequency * (1 - discount(curve, last(ts))) / sum(t -> discount(curve, t), ts)
 end
 
 """
