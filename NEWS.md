@@ -1,5 +1,18 @@
 # FinanceModels.jl release notes
 
+## v7.7.0
+
+### `irr` of a quote with a dual price is faster
+
+`irr(q::Quote)` solves for the yield of the cashflows `[Cashflow(-q.price, 0); collect(q.instrument)]`.
+Concatenation does not promote a `Cashflow`'s fields, so when the price was a `ForwardDiff.Dual`
+and the coupons were plain numbers, that vector held abstract `Cashflow`s and `irr` ran through
+run-time dispatch. The coupons are now converted to the price's number type, so the vector has one
+concrete element type. The derivative of the yield of a 30-year semiannual bond with respect to its
+price takes 2.3 μs and 17 allocations, where it took 15.6 μs and 647. Plain prices, and
+derivatives in which the price and the coupons are both duals, already had a concrete vector and
+are unchanged. The values are unchanged to the bit.
+
 ## v7.6.0
 
 ### `par` on whole coupon periods is computed directly

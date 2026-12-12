@@ -1,3 +1,5 @@
+using ForwardDiff
+
 # Cashflows
 @testset "Cashflows" begin
     c = Cashflow(1.0, 1.0)
@@ -40,6 +42,17 @@ end
     expected_rate = rate(convert(Periodic(1), Rate(semi_bond.coupon_rate, semi_bond.frequency)))
     @test rate(irr(semi_bond_quote)) ≈ expected_rate atol = 1.0e-10
     @test irr(semi_bond_quote).compounding == Periodic(1)
+
+    # the derivative with respect to the price is the reciprocal of the price's derivative with
+    # respect to the annual yield, -Σ tᵢ cᵢ (1 + y)^(-tᵢ - 1)
+    long_bond = Bond.Fixed(0.05, Periodic(2), 30.0)
+    y = rate(irr(Quote(0.97, long_bond)))
+    dprice = -sum(cf.time * cf.amount * (1 + y)^(-cf.time - 1) for cf in collect(long_bond))
+    @test ForwardDiff.derivative(p -> rate(irr(Quote(p, long_bond))), 0.97) ≈ 1 / dprice rtol = 1.0e-12
+    # a dual price and plain coupons make one concrete vector of cashflows for `irr`
+    dual_price = ForwardDiff.Dual(0.97, 1.0)
+    @test isconcretetype(eltype(FinanceModels.__priced_cashflows(dual_price, 0.0, collect(long_bond))))
+    @test FinanceModels.__priced_cashflows(0.97, 0.0, Any[Cashflow(1.0, 1.0)]) == [Cashflow(-0.97, 0.0), Cashflow(1.0, 1.0)]
 end
 
 @testset "AbstractArray of contracts" begin
