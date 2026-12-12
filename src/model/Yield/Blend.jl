@@ -157,14 +157,12 @@ const __ZeroBlend = Blend{<:Any, <:__NumberWeights, ZeroRates}
 __curve_log_discounts(b, t) = map(@inline(c -> __log_discount(c, t)), b.curves)
 # Σ f(xᵢ, yᵢ, …), left to right. Over tuples it is unrolled and inlined, so that each curve's own
 # method inlines at the call as it does for `CompositeYield`. Over vectors it is a loop, which adds
-# the terms in the order in which `sum` adds fewer than 16 numbers, without a vector of them. It is
-# inlined too, so that a blend's shares (`__Shares`, which holds a vector) are read where they are
-# made: passed to a call that is not inlined, Julia 1.10 allocates them.
+# the terms in the order in which `sum` adds fewer than 16 numbers, without a vector of them.
 @inline __mapsum(f::F, xs::Vararg{Tuple, N}) where {F, N} = __mapsum_from(f, f(map(first, xs)...), map(Base.tail, xs)...)
 @inline __mapsum_from(f::F, acc, ::Vararg{Tuple{}, N}) where {F, N} = acc
 @inline __mapsum_from(f::F, acc, xs::Vararg{Tuple, N}) where {F, N} =
     __mapsum_from(f, acc + f(map(first, xs)...), map(Base.tail, xs)...)
-@inline function __mapsum(f::F, xs::Vararg{Any, N}) where {F, N}
+function __mapsum(f::F, xs::Vararg{Any, N}) where {F, N}
     indices = eachindex(xs...)
     i₁ = first(indices)
     acc = f(map(x -> x[i₁], xs)...)
