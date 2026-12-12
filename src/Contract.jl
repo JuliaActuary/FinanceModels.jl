@@ -403,9 +403,24 @@ Return the internal rate of return (yield to maturity) implied by the quote's pr
 function FinanceCore.internal_rate_of_return(q::Quote)
     cashflows = collect(q.instrument)
     time_zero = zero(FinanceCore.timepoint(first(cashflows)))
-    rate = FinanceCore.internal_rate_of_return([Cashflow(-q.price, time_zero); cashflows])
+    rate = FinanceCore.internal_rate_of_return(__priced_cashflows(q.price, time_zero, cashflows))
     return rate
 end
+
+# `[Cashflow(-price, time_zero); cashflows]`, in one concrete element type. Concatenation does not
+# promote a `Cashflow`'s fields, so a dual price beside plain coupons gave a vector of abstract
+# `Cashflow`s, which `irr` handled through run-time dispatch; the coupons are converted to the
+# price's number type instead. Cashflows of no one concrete type are concatenated as they are.
+function __priced_cashflows(price, time_zero, cashflows::AbstractVector{Cashflow{A, T}}) where {A, T}
+    C = Cashflow{promote_type(typeof(-price), A), promote_type(typeof(time_zero), T)}
+    out = Vector{C}(undef, length(cashflows) + 1)
+    out[1] = C(-price, time_zero)
+    for (i, cf) in enumerate(cashflows)
+        out[i + 1] = C(cf.amount, cf.time)
+    end
+    return out
+end
+__priced_cashflows(price, time_zero, cashflows) = [Cashflow(-price, time_zero); cashflows]
 
 """
     CommonEquity()
@@ -424,148 +439,148 @@ zero-coupon bond options, caps, and floors.
 See [`Option.EuroCall`](@ref) and [`Option.EuroPut`](@ref).
 """
 module Option
-    import ..FinanceCore: AbstractContract, Timepoint, Rate, Periodic
-    import ..__nominal, ..__frequency
+import ..FinanceCore: AbstractContract, Timepoint, Rate, Periodic
+import ..__nominal, ..__frequency
 
 
-    """
-        EuroCall(contract,strike,maturity)
+"""
+    EuroCall(contract,strike,maturity)
 
-    A European call option on the given contract with the given strike and maturity.
+A European call option on the given contract with the given strike and maturity.
 
-    # Arguments
-     - contract::AbstractContract -  The underlying contract.
-     - strike::Real -  The strike price.
-     - maturity::Union{Real,Date} -  The maturity of the option.
-    """
-    struct EuroCall{S <: AbstractContract, K <: Real, M <: Timepoint} <: AbstractContract
-        underlying::S
-        strike::K
-        maturity::M
+# Arguments
+ - contract::AbstractContract -  The underlying contract.
+ - strike::Real -  The strike price.
+ - maturity::Union{Real,Date} -  The maturity of the option.
+"""
+struct EuroCall{S <: AbstractContract, K <: Real, M <: Timepoint} <: AbstractContract
+    underlying::S
+    strike::K
+    maturity::M
+end
+
+"""
+    EuroPut(contract,strike,maturity)
+
+A European put option on the given contract with the given strike and maturity.
+
+# Arguments
+ - contract::AbstractContract -  The underlying contract.
+ - strike::Real -  The strike price.
+ - maturity::Union{Real,Date} -  The maturity of the option.
+"""
+struct EuroPut{S <: AbstractContract, K <: Real, M <: Timepoint} <: AbstractContract
+    underlying::S
+    strike::K
+    maturity::M
+end
+
+"""
+    ZCBCall(expiry, bond_maturity, strike)
+
+A European call option on a zero-coupon bond.
+The holder has the right to buy at time `expiry` a ZCB maturing at
+`bond_maturity` for `strike`.
+"""
+struct ZCBCall{T <: Real, S <: Real, K <: Real} <: AbstractContract
+    expiry::T
+    bond_maturity::S
+    strike::K
+end
+
+"""
+    ZCBPut(expiry, bond_maturity, strike)
+
+A European put option on a zero-coupon bond.
+The holder has the right to sell at time `expiry` a ZCB maturing at
+`bond_maturity` for `strike`.
+"""
+struct ZCBPut{T <: Real, S <: Real, K <: Real} <: AbstractContract
+    expiry::T
+    bond_maturity::S
+    strike::K
+end
+
+"""
+    Cap(strike, frequency, maturity)
+
+An interest rate cap — a portfolio of caplets that pay
+`max(L(Tᵢ₋₁,Tᵢ) - strike, 0) · τ` at each payment date `Tᵢ`,
+where `L` is the simply-compounded forward rate and `τ = 1/frequency`.
+
+The first caplet resets at time `τ` (the first period's rate is known).
+
+`frequency` is an integer or a `Periodic`. `strike` is a number or a `Periodic` rate of that
+frequency, as for a [`Bond.Fixed`](@ref FinanceModels.Bond.Fixed) coupon.
+"""
+struct Cap{K <: Real, F, M <: Real} <: AbstractContract
+    strike::K
+    frequency::F
+    maturity::M
+    function Cap(strike::K, frequency, maturity::M) where {K <: Real, M <: Real}
+        f = __frequency(frequency)
+        return new{K, typeof(f), M}(strike, f, maturity)
     end
+end
+Cap(strike::Rate{<:Any, Periodic}, frequency, maturity) = Cap(__nominal(strike, frequency), frequency, maturity)
 
-    """
-        EuroPut(contract,strike,maturity)
+"""
+    Floor(strike, frequency, maturity)
 
-    A European put option on the given contract with the given strike and maturity.
-
-    # Arguments
-     - contract::AbstractContract -  The underlying contract.
-     - strike::Real -  The strike price.
-     - maturity::Union{Real,Date} -  The maturity of the option.
-    """
-    struct EuroPut{S <: AbstractContract, K <: Real, M <: Timepoint} <: AbstractContract
-        underlying::S
-        strike::K
-        maturity::M
+An interest rate floor — a portfolio of floorlets that pay
+`max(strike - L(Tᵢ₋₁,Tᵢ), 0) · τ` at each payment date `Tᵢ`. `frequency` and `strike` are as
+for a [`Option.Cap`](@ref).
+"""
+struct Floor{K <: Real, F, M <: Real} <: AbstractContract
+    strike::K
+    frequency::F
+    maturity::M
+    function Floor(strike::K, frequency, maturity::M) where {K <: Real, M <: Real}
+        f = __frequency(frequency)
+        return new{K, typeof(f), M}(strike, f, maturity)
     end
+end
+Floor(strike::Rate{<:Any, Periodic}, frequency, maturity) = Floor(__nominal(strike, frequency), frequency, maturity)
 
-    """
-        ZCBCall(expiry, bond_maturity, strike)
+"""
+    Swaption(expiry, swap_maturity, strike, frequency; payer=true)
 
-    A European call option on a zero-coupon bond.
-    The holder has the right to buy at time `expiry` a ZCB maturing at
-    `bond_maturity` for `strike`.
-    """
-    struct ZCBCall{T <: Real, S <: Real, K <: Real} <: AbstractContract
-        expiry::T
-        bond_maturity::S
-        strike::K
+A European swaption — the right to enter an interest rate swap at `expiry`.
+The underlying swap has payment dates from `expiry + 1/frequency` to
+`swap_maturity`, paying a fixed rate `strike`.
+
+- `payer=true` (default): right to pay fixed, receive floating
+- `payer=false`: right to receive fixed, pay floating
+
+`frequency` is an integer or a `Periodic`. `strike` is a number or a `Periodic` rate of that
+frequency, as for a [`Bond.Fixed`](@ref FinanceModels.Bond.Fixed) coupon.
+"""
+struct Swaption{T <: Real, M <: Real, K <: Real, F} <: AbstractContract
+    expiry::T
+    swap_maturity::M
+    strike::K
+    frequency::F
+    payer::Bool
+    function Swaption(expiry::T, swap_maturity::M, strike::K, frequency, payer::Bool) where {T <: Real, M <: Real, K <: Real}
+        f = __frequency(frequency)
+        return new{T, M, K, typeof(f)}(expiry, swap_maturity, strike, f, payer)
     end
+end
 
-    """
-        ZCBPut(expiry, bond_maturity, strike)
+function Swaption(expiry, swap_maturity, strike, frequency; payer = true)
+    return Swaption(expiry, swap_maturity, strike, frequency, payer)
+end
+Swaption(expiry, swap_maturity, strike::Rate{<:Any, Periodic}, frequency, payer::Bool) =
+    Swaption(expiry, swap_maturity, __nominal(strike, frequency), frequency, payer)
 
-    A European put option on a zero-coupon bond.
-    The holder has the right to sell at time `expiry` a ZCB maturing at
-    `bond_maturity` for `strike`.
-    """
-    struct ZCBPut{T <: Real, S <: Real, K <: Real} <: AbstractContract
-        expiry::T
-        bond_maturity::S
-        strike::K
-    end
-
-    """
-        Cap(strike, frequency, maturity)
-
-    An interest rate cap — a portfolio of caplets that pay
-    `max(L(Tᵢ₋₁,Tᵢ) - strike, 0) · τ` at each payment date `Tᵢ`,
-    where `L` is the simply-compounded forward rate and `τ = 1/frequency`.
-
-    The first caplet resets at time `τ` (the first period's rate is known).
-
-    `frequency` is an integer or a `Periodic`. `strike` is a number or a `Periodic` rate of that
-    frequency, as for a [`Bond.Fixed`](@ref FinanceModels.Bond.Fixed) coupon.
-    """
-    struct Cap{K <: Real, F, M <: Real} <: AbstractContract
-        strike::K
-        frequency::F
-        maturity::M
-        function Cap(strike::K, frequency, maturity::M) where {K <: Real, M <: Real}
-            f = __frequency(frequency)
-            return new{K, typeof(f), M}(strike, f, maturity)
-        end
-    end
-    Cap(strike::Rate{<:Any, Periodic}, frequency, maturity) = Cap(__nominal(strike, frequency), frequency, maturity)
-
-    """
-        Floor(strike, frequency, maturity)
-
-    An interest rate floor — a portfolio of floorlets that pay
-    `max(strike - L(Tᵢ₋₁,Tᵢ), 0) · τ` at each payment date `Tᵢ`. `frequency` and `strike` are as
-    for a [`Option.Cap`](@ref).
-    """
-    struct Floor{K <: Real, F, M <: Real} <: AbstractContract
-        strike::K
-        frequency::F
-        maturity::M
-        function Floor(strike::K, frequency, maturity::M) where {K <: Real, M <: Real}
-            f = __frequency(frequency)
-            return new{K, typeof(f), M}(strike, f, maturity)
-        end
-    end
-    Floor(strike::Rate{<:Any, Periodic}, frequency, maturity) = Floor(__nominal(strike, frequency), frequency, maturity)
-
-    """
-        Swaption(expiry, swap_maturity, strike, frequency; payer=true)
-
-    A European swaption — the right to enter an interest rate swap at `expiry`.
-    The underlying swap has payment dates from `expiry + 1/frequency` to
-    `swap_maturity`, paying a fixed rate `strike`.
-
-    - `payer=true` (default): right to pay fixed, receive floating
-    - `payer=false`: right to receive fixed, pay floating
-
-    `frequency` is an integer or a `Periodic`. `strike` is a number or a `Periodic` rate of that
-    frequency, as for a [`Bond.Fixed`](@ref FinanceModels.Bond.Fixed) coupon.
-    """
-    struct Swaption{T <: Real, M <: Real, K <: Real, F} <: AbstractContract
-        expiry::T
-        swap_maturity::M
-        strike::K
-        frequency::F
-        payer::Bool
-        function Swaption(expiry::T, swap_maturity::M, strike::K, frequency, payer::Bool) where {T <: Real, M <: Real, K <: Real}
-            f = __frequency(frequency)
-            return new{T, M, K, typeof(f)}(expiry, swap_maturity, strike, f, payer)
-        end
-    end
-
-    function Swaption(expiry, swap_maturity, strike, frequency; payer = true)
-        return Swaption(expiry, swap_maturity, strike, frequency, payer)
-    end
-    Swaption(expiry, swap_maturity, strike::Rate{<:Any, Periodic}, frequency, payer::Bool) =
-        Swaption(expiry, swap_maturity, __nominal(strike, frequency), frequency, payer)
-
-    import ..FinanceCore: maturity
-    maturity(c::EuroCall) = c.maturity
-    maturity(c::EuroPut) = c.maturity
-    maturity(c::ZCBCall) = c.bond_maturity
-    maturity(c::ZCBPut) = c.bond_maturity
-    maturity(c::Cap) = c.maturity
-    maturity(c::Floor) = c.maturity
-    maturity(c::Swaption) = c.swap_maturity
+import ..FinanceCore: maturity
+maturity(c::EuroCall) = c.maturity
+maturity(c::EuroPut) = c.maturity
+maturity(c::ZCBCall) = c.bond_maturity
+maturity(c::ZCBPut) = c.bond_maturity
+maturity(c::Cap) = c.maturity
+maturity(c::Floor) = c.maturity
+maturity(c::Swaption) = c.swap_maturity
 
 end
 
