@@ -230,6 +230,23 @@ using ForwardDiff
         # The checks see every member's payments: one bond of the two matures after the tenor.
         longer(q, t) = Quote(q, [Bond.Fixed(0.03, Periodic(2), t), Bond.Fixed(0.03, Periodic(2), t + 1)])
         @test throws(() -> quote_shift((q, t) -> q, flat, longer, ts), "after its tenor")
+
+        # The members' cashflows, in order, in the element type `vcat` gives them.
+        members = Yield.__quote_cashflows
+        bond = Bond.Fixed(0.03, Periodic(2), 2.0)
+        for (portfolio, expected) in (
+                ([bond, Cashflow(0.1, 2.0)], vcat(collect(bond), [Cashflow(0.1, 2.0)])),
+                ((Cashflow(1, 0.5), [bond]), vcat([Cashflow(1, 0.5)], collect(bond))),
+                ([Cashflow(1.0, 1.0) Cashflow(2.0, 2.0); Cashflow(3.0, 3.0) Cashflow(4.0, 4.0)], Cashflow.([1.0, 3.0, 2.0, 4.0], [1.0, 3.0, 2.0, 4.0])),
+                ((Cashflow{Float64, Float64}[], ()), Union{}[]),
+            )
+            @test members(portfolio) == expected
+            @test typeof(members(portfolio)) == typeof(expected)
+        end
+        # Each cashflow is copied about once: twice the members allocate about twice the memory,
+        # where concatenating them one at a time allocated four times as much.
+        allocated(p) = (members(p); @allocated members(p))
+        @test allocated(Cashflow.(1.0, 1:720)) < 3 * allocated(Cashflow.(1.0, 1:360))
     end
 
     @testset "payments that offset beyond the precision of the valuation" begin
