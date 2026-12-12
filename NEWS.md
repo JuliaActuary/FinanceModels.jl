@@ -1,5 +1,18 @@
 # FinanceModels.jl release notes
 
+## v7.7.0
+
+### Smith–Wilson fits compute the kernel matrix faster
+
+`fit(Yield.SmithWilson(…), quotes)` and the `SmithWilson(times, cashflows, prices; ufr, α)`
+constructor solve with the matrix of the kernel `H(α, tᵢ, tⱼ)` over the quotes' payment dates, and
+each element took an `exp` and a `sinh`. The three terms of `H` that depend on one date, `α·t`,
+`exp(-α·t)` and `sinh(-α·t)`, are now computed once per date, as the fitted curve already does for
+its knots. For 60 payment dates the matrix takes 1.8 μs, where it took 22.9 μs; a fit to 30
+semiannual bond quotes takes 36 μs, where it took 58 μs. Each element performs the kernel's
+operations in its order, so the matrix, the fitted curve and their derivatives are unchanged to the
+bit.
+
 ## v7.6.0
 
 ### `par` on whole coupon periods is computed directly

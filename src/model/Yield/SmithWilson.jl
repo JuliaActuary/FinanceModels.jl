@@ -195,5 +195,16 @@ end
 __H(α, t1, t2) = __H(α, promote(t1, t2)...)
 
 __H(α, t1vec::AbstractVector, t2vec::AbstractVector) = [__H(α, t1, t2) for t1 in t1vec, t2 in t2vec]
-# This can be optimized by going to __H_ordered directly, but it might be a bit cumbersome
-__H(α, tvec::AbstractVector) = __H(α, tvec, tvec)
+
+# The matrix of one vector of dates, as `__H(α, tvec, tvec)`. The three terms of `__H_ordered` that
+# depend on one date, α·t, exp(-α·t) and sinh(-α·t), are computed once per date rather than for
+# every element, and each element adds them in `__H_ordered`'s order, so the matrix is the same to
+# the bit.
+function __H(α, tvec::AbstractVector)
+    terms = map(t -> (t, α * t, exp(-α * t), sinh(-α * t)), tvec)
+    return [__H_terms(x, y) for x in terms, y in terms]
+end
+
+@inline function __H_terms((t1, a1, e1, s1), (t2, a2, e2, s2))
+    return t1 < t2 ? a1 + e2 * s1 : a2 + e1 * s2
+end

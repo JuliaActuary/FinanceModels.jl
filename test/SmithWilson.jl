@@ -286,3 +286,15 @@ end
     @test repr(sw32) == "Yield.SmithWilson(Float32[5.0, 7.0], Float32[2.3, -1.2]; ufr = 0.03f0, α = 0.1f0)"
     @test Core.eval(@__MODULE__, Meta.parse(repr(sw32))) == sw32
 end
+
+@testset "Smith-Wilson kernel matrix" begin
+    # The matrix of one vector of dates computes each date's terms once; its elements are the
+    # kernel's, to the bit, for unsorted and repeated dates, mixed number types and a dual α.
+    H = FinanceModels.Yield.__H
+    for α in (0.1, 1.2, ForwardDiff.Dual(0.1, 1.0)), dates in ([0.5, 1.0, 2.5, 30.0], [3.0, 1.0, 2.0, 1.0, 0.25], Real[1, 2.5, 3], 1:4, [5.0])
+        matrix = H(α, dates)
+        @test typeof(matrix) == typeof(H(α, dates, dates))
+        @test all(matrix .=== H(α, dates, dates))
+        @test all(matrix[i, j] === H(α, dates[i], dates[j]) for i in eachindex(dates), j in eachindex(dates))
+    end
+end
