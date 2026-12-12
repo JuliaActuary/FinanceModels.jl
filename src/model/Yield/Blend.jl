@@ -155,13 +155,22 @@ end
 const __ZeroBlend = Blend{<:Any, <:__NumberWeights, ZeroRates}
 
 __curve_log_discounts(b, t) = map(@inline(c -> __log_discount(c, t)), b.curves)
-# Σ f(xᵢ, yᵢ, …). Over tuples it is unrolled and inlined, left to right, so that each curve's own
-# method inlines at the call as it does for `CompositeYield`; over vectors it is `sum`.
+# Σ f(xᵢ, yᵢ, …), left to right. Over tuples it is unrolled and inlined, so that each curve's own
+# method inlines at the call as it does for `CompositeYield`. Over vectors it is a loop, which adds
+# the terms in the order in which `sum` adds fewer than 16 numbers, without a vector of them.
 @inline __mapsum(f::F, xs::Vararg{Tuple, N}) where {F, N} = __mapsum_from(f, f(map(first, xs)...), map(Base.tail, xs)...)
 @inline __mapsum_from(f::F, acc, ::Vararg{Tuple{}, N}) where {F, N} = acc
 @inline __mapsum_from(f::F, acc, xs::Vararg{Tuple, N}) where {F, N} =
     __mapsum_from(f, acc + f(map(first, xs)...), map(Base.tail, xs)...)
-__mapsum(f::F, xs::Vararg{Any, N}) where {F, N} = sum(map(f, xs...))
+function __mapsum(f::F, xs::Vararg{Any, N}) where {F, N}
+    indices = eachindex(xs...)
+    i₁ = first(indices)
+    acc = f(map(x -> x[i₁], xs)...)
+    for i in (i₁ + 1):last(indices)
+        acc += f(map(x -> x[i], xs)...)
+    end
+    return acc
+end
 
 # ── Discount factors ─────────────────────────────────────────────────────────────────────
 
@@ -190,13 +199,42 @@ __mapsum(f::F, xs::Vararg{Any, N}) where {F, N} = sum(map(f, xs...))
 # exponentials; an interval takes L only where a discount factor is not a normal float.
 function __mixture_terms(ws, Ls)
     T = promote_type(mapreduce(typeof, promote_type, ws), mapreduce(typeof, promote_type, Ls))
-    w, L = map(T, ws), map(T, Ls)
+    w, L = __in_type(T, ws), __in_type(T, Ls)
     s = sum(w)
-    w̃ = map(x -> x / s, w)
-    pos = map(x -> __primal(x) > 0, w̃)
+    w̃ = __shares(w, s)
+    pos = __positive(w, w̃)
     j = argmin(i -> pos[i] ? __primal(L[i]) : oftype(__primal(L[i]), Inf), eachindex(L))
     return (; w, L, s, w̃, pos, m = L[j])
 end
+# The terms of a blend of tuples are tuples. Those of a blend of vectors are read where they are
+# used, so that a query does not allocate a vector for each. The weights and log-discounts are used
+# as they are where they already have the promoted type (no term is written to). A share is computed
+# at each read, by the same division. Whether a share is positive is read from its weight: the
+# weights sum to 1 within √eps (`__check_weights`), so dividing by their sum keeps a weight's sign
+# and does not round a positive weight to zero.
+__in_type(::Type{T}, x::Tuple) where {T} = map(T, x)
+__in_type(::Type{T}, x::AbstractVector{T}) where {T} = x
+__in_type(::Type{T}, x::AbstractVector) where {T} = map(T, x)
+__shares(w::Tuple, s) = map(x -> x / s, w)
+__shares(w::AbstractVector, s) = __Shares(w, s)
+__positive(w::Tuple, w̃::Tuple) = map(x -> __primal(x) > 0, w̃)
+__positive(w::AbstractVector, w̃) = __Positive(w)
+
+struct __Shares{T, W <: AbstractVector{T}} <: AbstractVector{T}
+    w::W
+    s::T
+end
+Base.size(x::__Shares) = size(x.w)
+Base.IndexStyle(::Type{<:__Shares}) = IndexLinear()
+Base.@propagate_inbounds Base.getindex(x::__Shares, i::Int) = x.w[i] / x.s
+
+struct __Positive{V <: AbstractVector} <: AbstractVector{Bool}
+    weights::V
+end
+Base.size(x::__Positive) = size(x.weights)
+Base.IndexStyle(::Type{<:__Positive}) = IndexLinear()
+Base.@propagate_inbounds Base.getindex(x::__Positive, i::Int) = __primal(x.weights[i]) > 0
+
 __mixture_terms(b::Blend, t) = __mixture_terms(__weights(b, t), __curve_log_discounts(b, t))
 function __mixture_discount(terms)
     (; w, L, s, w̃, pos, m) = terms
