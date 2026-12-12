@@ -311,7 +311,7 @@ Each path also records the simulated short rate at its grid times
 Paths are repeatable: the same `rng` state, arguments and package versions give the same paths.
 A model whose parameters carry ForwardDiff numbers draws the same shocks as its `Float64`
 counterpart, so paired sensitivity runs see identical scenarios. A change to which draws feed
-which step is recorded in the NEWS.
+which step is stated in the release notes.
 """
 function simulate(
         model::AbstractStochasticModel;
