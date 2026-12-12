@@ -1,5 +1,20 @@
 # FinanceModels.jl release notes
 
+## v7.7.0
+
+### Floating coupons read their index model once per bond
+
+A floating bond reads its index curve from the context's store by key (`ctx[b.key]`), and so does
+`FX.Converted` for its FX model. When the store does not declare the type of its values (a
+`Dict{Symbol, Any}`, or a `Dict` holding both curves and FX models), the compiler did not know the
+type of the model it read, and every coupon was computed through run-time dispatch. The coupons and
+the conversion now run behind a function call on the model they read, so they are compiled for its
+actual type: one dynamic call per bond rather than one per coupon. A 30-year quarterly floater on a
+`Dict{Symbol, Any}` store takes 4.8 μs and 4 allocations, where it took 59 μs and 1,923, the same
+as on a typed store (`Models(curve; index = …)` or a `NamedTuple`), which is unchanged. A converted
+5-year quarterly floater on a `Dict{String, FinanceModels.AbstractModel}` store takes 1.5 μs, where
+it took 9.8 μs. The values are unchanged to the bit.
+
 ## v7.6.0
 
 ### `par` on whole coupon periods is computed directly

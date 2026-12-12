@@ -60,6 +60,27 @@ Transducers.asfoldable(::Projection{TwoFlows}) = [Cashflow(1.0, 1.0), Cashflow(2
         @test_throws MethodError present_value(curve, floating)
     end
 
+    @testset "a store that does not declare its value types" begin
+        # A floating bond and an FX conversion read their model from the store once, then run on
+        # its actual type: a `Dict{Symbol, Any}` gives a typed store's values, and what it allocates
+        # does not grow with the number of coupons.
+        untyped = Models(credit, Dict{Symbol, Any}(:index => curve, :other => credit))
+        typed = Models(credit, (index = curve,))
+        frn(m) = Bond.Floating(0.001, Periodic(4), m, :index)
+        for c in (frn(1.0), frn(30.0), frn(7.3), InterestRateSwap(curve, 10.0; frequency = 4, model_key = :index))
+            @test present_value(untyped, c) === present_value(typed, c)
+        end
+        allocated(ctx, c) = (present_value(ctx, c); @allocated present_value(ctx, c))
+        @test allocated(untyped, frn(30.0)) == allocated(untyped, frn(1.0))
+
+        eurusd = FX.Pair(:EUR, :USD)
+        fx = FX.Forwards(eurusd, 1.1, curve, credit)
+        fx_untyped = Models(curve, Dict{Symbol, Any}(:fx => fx, :index => credit))
+        converted(m) = FX.Converted(frn(m), eurusd, :fx)
+        @test present_value(fx_untyped, converted(30.0)) === present_value(Models(curve, (fx = fx, index = credit)), converted(30.0))
+        @test allocated(fx_untyped, converted(30.0)) == allocated(fx_untyped, converted(1.0))
+    end
+
     @testset "linearity: collections of self-timed contracts" begin
         a, b = Bond.Fixed(0.0, Periodic(1), 3.0), Bond.Fixed(0.0, Periodic(1), 5.0)
         r = Continuous(0.03)

@@ -166,10 +166,19 @@ end
 # what the reference rate is at that point in time
 @inline function Transducers.__foldl__(rf, val, p::Projection{C, M, K}) where {C <: Bond.Floating, M, K}
     b = p.contract
+    return __fold_floating(rf, val, b, p.model[b.key])
+end
+
+# The coupons run behind a call on the index model, so they are compiled for its actual type even
+# when the store does not declare it (a `Dict{Symbol, Any}`): one dynamic call per bond, not one per
+# coupon. `@noinline`, because a function with one method is inlined at a call whose argument is
+# `Any`, and the coupons would then run on the `Any` again; `rf::R`, because a reducing function is a
+# `Function` that is only passed on here, and Julia does not specialize on such an argument unless
+# asked to.
+@noinline function __fold_floating(rf::R, val, b::Bond.Floating, model) where {R}
     ts = Bond.coupon_times(b)
     freq = b.frequency # e.g. `Periodic(2)`
     freq_scalar = freq.frequency  # the 2 from `Periodic(2)`
-    model = p.model[b.key]
     regular = Bond.__regular_schedule(b.maturity, freq_scalar)
     for t in ts
         # Fix-in-advance: the coupon paid at t reflects the forward rate
@@ -226,8 +235,11 @@ __rebase(m::FX.Forwards, t) = FX.Forwards(m.pair, forward(m, t), __rebase(m.dome
 # `FX.Converted` multiplies each base-currency amount by the forward for its payment time. It reads
 # its FX model from the store by key; its contract reads the same store, declared in the base currency
 # (`__InBase`), so a converted floating leg finds its own reference curve.
-@inline function Transducers.__foldl__(rf, val, p::Projection{C, M, K}) where {C <: FX.Converted, M, K <: CashflowProjection}
-    fx = p.model[p.contract.key]
+@inline Transducers.__foldl__(rf, val, p::Projection{C, M, K}) where {C <: FX.Converted, M, K <: CashflowProjection} =
+    __fold_converted(rf, val, p, p.model[p.contract.key])
+
+# As for a floating bond, the conversion runs behind a call on the FX model read from the store.
+@noinline function __fold_converted(rf::R, val, p::Projection, fx) where {R}
     # the declared pair guards the conversion's direction: an inverted (or crossed)
     # model under an otherwise-valid key would silently multiply by the reciprocal rate
     if fx.pair != p.contract.pair
