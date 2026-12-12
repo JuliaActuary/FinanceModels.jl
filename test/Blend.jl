@@ -403,13 +403,17 @@ include("helpers/discount_only_curves.jl")   # `__HalfFlatCurve`, `__NegativeDis
                 ForwardDiff.gradient(w -> discount(Yield.Blend(Tuple(curves), Tuple(w), space), 3.0), ws)
         end
         # A query allocates at most the curves' log-discounts, which a discount-factor blend keeps.
+        # The time is read from a `Ref`, so that the compiler cannot drop the branch at t = Inf: its
+        # result type is part of the query's, and one it does not infer boxes every result.
         flats = [flat(0.01 * i) for i in 1:8]
+        tref = Ref(7.3)
         for space in (DF, ZR, Yield.ForwardRates(0.25))
             m = Yield.Blend(flats, fill(1 / 8, 8), space)
             allocated(f) = (f(); @allocated f())
-            bound = space isa Yield.DiscountFactors ? allocated(() -> Yield.__curve_log_discounts(m, 7.3)) : 0
-            @test allocated(() -> discount(m, 7.3)) <= bound
-            @test allocated(() -> Yield.instantaneous_forward(m, 7.3)) <= bound
+            bound = space isa Yield.DiscountFactors ? allocated(() -> Yield.__curve_log_discounts(m, tref[])) : 0
+            @test allocated(() -> discount(m, tref[])) <= bound
+            @test allocated(() -> L(m, tref[])) <= bound
+            @test allocated(() -> Yield.instantaneous_forward(m, tref[])) <= bound
         end
     end
 end
