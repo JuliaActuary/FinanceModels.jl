@@ -403,9 +403,24 @@ Return the internal rate of return (yield to maturity) implied by the quote's pr
 function FinanceCore.internal_rate_of_return(q::Quote)
     cashflows = collect(q.instrument)
     time_zero = zero(FinanceCore.timepoint(first(cashflows)))
-    rate = FinanceCore.internal_rate_of_return([Cashflow(-q.price, time_zero); cashflows])
+    rate = FinanceCore.internal_rate_of_return(__priced_cashflows(q.price, time_zero, cashflows))
     return rate
 end
+
+# `[Cashflow(-price, time_zero); cashflows]`, in one concrete element type. Concatenation does not
+# promote a `Cashflow`'s fields, so a dual price beside plain coupons gave a vector of abstract
+# `Cashflow`s, which `irr` handled through run-time dispatch; the coupons are converted to the
+# price's number type instead. Cashflows of no one concrete type are concatenated as they are.
+function __priced_cashflows(price, time_zero, cashflows::AbstractVector{Cashflow{A, T}}) where {A, T}
+    C = Cashflow{promote_type(typeof(-price), A), promote_type(typeof(time_zero), T)}
+    out = Vector{C}(undef, length(cashflows) + 1)
+    out[1] = C(-price, time_zero)
+    for (i, cf) in enumerate(cashflows)
+        out[i + 1] = C(cf.amount, cf.time)
+    end
+    return out
+end
+__priced_cashflows(price, time_zero, cashflows) = [Cashflow(-price, time_zero); cashflows]
 
 """
     CommonEquity()
