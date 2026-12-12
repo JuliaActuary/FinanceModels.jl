@@ -18,7 +18,15 @@ end
 # portfolio, which is an array or a tuple of contracts (or of portfolios). An empty portfolio has
 # none. An instrument whose cashflows depend on a model, such as a floating leg, fails in `collect`.
 __quote_cashflows(contract) = collect(contract)
-__quote_cashflows(portfolio::Union{AbstractArray, Tuple}) = mapreduce(__quote_cashflows, vcat, portfolio; init = Union{}[])
+__quote_cashflows(portfolio::Union{AbstractArray, Tuple}) =
+    mapfoldl(__quote_cashflows, __append_cashflows!, portfolio; init = Union{}[])
+
+# `vcat(cashflows, part)`, which appends in place when `cashflows` can hold the elements of `part`:
+# a portfolio's cashflows are then copied about once, not once for every member after them. The
+# element type is the one `vcat` promotes to, which the compiler knows from the arguments' types.
+function __append_cashflows!(cashflows::Vector{T}, part) where {T}
+    return promote_type(T, eltype(part)) === T ? append!(cashflows, part) : vcat(cashflows, part)
+end
 
 # Structural condition (S1) of `quote_shift` for the quote at tenor `t`, on the instrument's
 # cashflows one at a time, before any are summed. A later tenor's bump moves every discount factor
