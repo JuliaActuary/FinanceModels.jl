@@ -1,25 +1,5 @@
 # FinanceModels.jl release notes
 
-## v7.7.0
-
-### Blends of vectors of curves allocate less per query
-
-A `Yield.Blend` built from vectors of curves and weights, rather than tuples, allocated vectors on
-every query: one for the terms of each weighted sum, and in discount-factor space four more, for
-the weights, the log-discounts, the shares and their signs. A weighted sum over vectors is now a
-loop, and the discount-factor terms are read where they are used, so the curves' log-discounts are
-the one vector a query still allocates. With eight flat curves and number weights:
-
-- in zero-rate and forward-rate space, a query no longer allocates, and a discount factor takes
-  7 ns where it took 23 ns;
-- in discount-factor space, a query allocates twice where it allocated 10 or 12 times, and a
-  discount factor takes 99 ns where it took 119 ns (with two curves, 38 ns where it took 63 ns).
-
-Blends of tuples are unchanged. The terms are added left to right, as `sum` added fewer than 16
-numbers, so blends of up to 15 curves give the same values to the bit. With 16 or more curves,
-`sum` had added them in another order, and a value can now differ in its last bits (by up to 3.7
-times `eps()` relatively, in our tests of 16 and 40 curves).
-
 ## v7.6.0
 
 ### `par` on whole coupon periods is computed directly
