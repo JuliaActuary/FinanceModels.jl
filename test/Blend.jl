@@ -386,4 +386,35 @@ include("helpers/discount_only_curves.jl")   # `__HalfFlatCurve`, `__NegativeDis
         h = 1.0e-5
         @test ForwardDiff.derivative(d1, 2.7) ≈ (d1(2.7 + h) - d1(2.7 - h)) / 2h rtol = 1.0e-6
     end
+
+    @testset "a blend of vectors: the tuple's values, without a vector per query" begin
+        # Over fewer than 16 curves, a blend of vectors adds its terms in the tuple's order, so its
+        # values are the tuple's to the bit, a zero weight and weight derivatives included.
+        curves = [flat(0.02), lin, ns, flat(0.04)]
+        for ws in ([0.1, 0.2, 0.3, 0.4], [0.0, 0.5, 0.25, 0.25]), space in (DF, ZR, Yield.ForwardRates(0.25))
+            v, t = Yield.Blend(curves, ws, space), Yield.Blend(Tuple(curves), Tuple(ws), space)
+            for x in (0.0, 0.3, 2.5, 7.0, 40.0)
+                @test discount(v, x) === discount(t, x)
+                @test L(v, x) === L(t, x)
+                @test rate(Yield.instantaneous_forward(v, x)) === rate(Yield.instantaneous_forward(t, x))
+                @test discount(v, 0.5, x) === discount(t, 0.5, x)
+            end
+            @test ForwardDiff.gradient(w -> discount(Yield.Blend(curves, w, space), 3.0), ws) ==
+                ForwardDiff.gradient(w -> discount(Yield.Blend(Tuple(curves), Tuple(w), space), 3.0), ws)
+        end
+        # A query allocates at most the curves' log-discounts, which a discount-factor blend keeps.
+        # The time is read from a `Ref`, so that the compiler cannot drop the branch at t = Inf: its
+        # result type is part of the query's, and one it does not infer boxes every result.
+        # Julia 1.10 does not infer a blend's force at infinity, so there the forward boxes.
+        flats = [flat(0.01 * i) for i in 1:8]
+        tref = Ref(7.3)
+        for space in (DF, ZR, Yield.ForwardRates(0.25))
+            m = Yield.Blend(flats, fill(1 / 8, 8), space)
+            allocated(f) = (f(); @allocated f())
+            bound = space isa Yield.DiscountFactors ? allocated(() -> Yield.__curve_log_discounts(m, tref[])) : 0
+            @test allocated(() -> discount(m, tref[])) <= bound
+            @test allocated(() -> L(m, tref[])) <= bound
+            @test allocated(() -> Yield.instantaneous_forward(m, tref[])) <= bound skip = VERSION < v"1.11"
+        end
+    end
 end
