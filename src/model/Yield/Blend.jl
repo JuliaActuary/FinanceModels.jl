@@ -290,12 +290,6 @@ function __mixture_force_at_infinity(b)
     w̃ = __tail_shares(b.weights, tails)
     fs = map(c -> force_of_interest(c, Inf), b.curves)
     T = promote_type(eltype(w̃), mapreduce(typeof, promote_type, fs))
-    return __mixture_force_at_infinity(T, w̃, tails, fs)
-end
-# `T` is a static parameter here, not a local: a closure that captures a local type holds it as a
-# `DataType`, and Julia 1.10 does not infer `T(x)` inside it. The result was then `Any`, and so was
-# the forward of a blend at every time, which boxed it.
-function __mixture_force_at_infinity(::Type{T}, w̃, tails, fs) where {T}
     d = __dominant_tails(w̃, tails)
     d === nothing && return T(NaN)
     j, tied = d
@@ -319,11 +313,8 @@ function __blend_discount_at_infinity(::DiscountFactors, b)
     w̃ = __tail_shares(b.weights, tails)
     tail = __mixture_tail(w̃, tails)
     __tail_limit_sign(tail) == 0 || return __discount_at_infinity(tail)
-    return __tied_discount_at_infinity(typeof(tail.a0), w̃, tails)
-end
-# `T` is a static parameter, as in `__mixture_force_at_infinity`.
-function __tied_discount_at_infinity(::Type{T}, w̃, tails) where {T}
     j, tied = __dominant_tails(w̃, tails)
+    T = typeof(tail.a0)
     a0r = T(tails[__tied_reference(w̃, tails, tied)].a0)
     pos(i) = __primal(w̃[i]) > 0
     S = sum(i -> tied(i) && pos(i) ? __wexp(T(w̃[i]), a0r - T(tails[i].a0)) : zero(T), eachindex(tails))

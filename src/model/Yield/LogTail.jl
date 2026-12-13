@@ -135,11 +135,6 @@ __tied_reference(w̃, tails, tied) =
 # a0 = -log Σ w̃ᵢ·e^{-a0ᵢ}; NaN where the order is unknown, and a NaN intercept only where it ties.
 function __mixture_tail(w̃, tails)
     T = promote_type(mapreduce(typeof, promote_type, w̃), __tail_type(tails))
-    return __mixture_tail(T, w̃, tails)
-end
-# `T` is a static parameter here, not a local: a closure that captures a local type holds it as a
-# `DataType`, and Julia 1.10 does not infer `T(x)` inside it.
-function __mixture_tail(::Type{T}, w̃, tails) where {T}
     d = __dominant_tails(w̃, tails)
     d === nothing && return __LogTail(T(NaN), T(NaN), T(NaN))
     j, tied = d

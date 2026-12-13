@@ -405,6 +405,7 @@ include("helpers/discount_only_curves.jl")   # `__HalfFlatCurve`, `__NegativeDis
         # A query allocates at most the curves' log-discounts, which a discount-factor blend keeps.
         # The time is read from a `Ref`, so that the compiler cannot drop the branch at t = Inf: its
         # result type is part of the query's, and one it does not infer boxes every result.
+        # Julia 1.10 does not infer a blend's force at infinity, so there the forward boxes.
         flats = [flat(0.01 * i) for i in 1:8]
         tref = Ref(7.3)
         for space in (DF, ZR, Yield.ForwardRates(0.25))
@@ -413,7 +414,7 @@ include("helpers/discount_only_curves.jl")   # `__HalfFlatCurve`, `__NegativeDis
             bound = space isa Yield.DiscountFactors ? allocated(() -> Yield.__curve_log_discounts(m, tref[])) : 0
             @test allocated(() -> discount(m, tref[])) <= bound
             @test allocated(() -> L(m, tref[])) <= bound
-            @test allocated(() -> Yield.instantaneous_forward(m, tref[])) <= bound
+            @test allocated(() -> Yield.instantaneous_forward(m, tref[])) <= bound skip = VERSION < v"1.11"
         end
     end
 end
