@@ -1,5 +1,6 @@
 using FinanceModels
 using Documenter
+using DocumenterCodeBlocks
 
 makedocs(;
     modules = [FinanceModels, FinanceCore],
@@ -42,7 +43,8 @@ makedocs(;
         ],
         "FAQs" => "faq.md",
         "Extensions" => "extensions.md",
-    ]
+    ],
+    plugins = [CodeBlocks()]
 )
 
 deploydocs(;
