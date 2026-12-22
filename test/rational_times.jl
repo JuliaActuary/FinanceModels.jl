@@ -41,6 +41,24 @@ using Random: Xoshiro
         @test fwd(exponential, 5 // 3) ≈ 0.07
     end
 
+    # 5//3 is below Float64(5//3), so a rule given the float steps at 5//3
+    @testset "a shift rule under a wrapper sees the exact time" begin
+        base = ZeroRateCurve([0.02, 0.05, 0.03, 0.04], [1.0, 2.0, 5.0, 10.0], Spline.Linear())
+        shifted = base + (z, t) -> z + Continuous(t <= 5 // 3 ? 0.0 : 0.01)
+        q = 5 // 3
+        for c in (
+                Yield.ExponentialForward(shifted; start = 5.0, initial_forward = Continuous(0.04), ufr = Continuous(0.03), α = 0.1),
+                shifted + Yield.Constant(Continuous(0.0)),
+                ShortRate.HullWhite(0.1, 0.01, shifted),
+            )
+            @test rate(zero(c, q)) ≈ rate(zero(base, q))
+            @test discount(c, q) ≈ discount(base, q)
+            @test discount(c, 1 // 2, q) ≈ discount(base, 1 // 2, q)
+            @test discount(c, q, 7 // 1) ≈ discount(c, 7 // 1) / discount(base, q)
+            @test rate(zero(c, 7 // 4)) ≈ rate(zero(base, 7 // 4)) + 0.01
+        end
+    end
+
     @testset "the result type is the one arithmetic promotes to" begin
         c = ZeroRateCurve(Float32[0.02, 0.03], Float32[1, 5], Spline.Linear())
         @test discount(c, 7 // 3) isa Float32
