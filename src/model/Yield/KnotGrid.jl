@@ -35,6 +35,13 @@ function __owned_knot_rates(x)
     return r isa Vector{__float_eltype(r)} ? r : __owned_float_vector(r)
 end
 
+# The time `t` in the type its arithmetic with a grid time `knot` promotes to, for a function that then
+# finds `t` among the grid's times. Base compares a `Rational` with a float exactly, so `5//3` is
+# before a knot stored as `Float64(5//3)`: it fell in the piece on the knot's left, or outside a grid
+# that ends there. One such comparison also takes about as long as the rest of a discount factor. The
+# knot's own partials do not enter the time, and a time already of that type is unchanged.
+@inline __knot_time(t, knot) = first(promote(t, __primal(knot)))
+
 # Marker for the internal, unvalidated `KnotGrid` construction used by optimizer trial curves.
 struct Unchecked end
 

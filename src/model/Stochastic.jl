@@ -411,9 +411,9 @@ function __check_ratepath_start(interp)
 end
 
 function FinanceCore.discount(p::RatePath, t)
-    return exp(-p.interp(t))
+    return exp(-Yield.__log_discount(p, t))
 end
-Yield.__log_discount(p::RatePath, t) = p.interp(t)
+Yield.__log_discount(p::RatePath, t) = p.interp(Yield.__knot_time(t, last(p.interp.t)))
 Yield.__log_native(::RatePath) = true
 
 # ─── Simulation hooks ───────────────────────────────────────────────────────
@@ -773,6 +773,7 @@ end
 # extrapolation decides: a simulated path throws, a path built with an extension extends.
 function Yield.force_of_interest(p::RatePath, t)
     ts, L = p.interp.t, p.interp.u
+    t = Yield.__knot_time(t, last(ts))
     first(ts) <= t <= last(ts) || return DataInterpolations.derivative(p.interp, t)
     i = min(searchsortedlast(ts, t), length(ts) - 1)
     return (L[i + 1] - L[i]) / (ts[i + 1] - ts[i])

@@ -36,6 +36,7 @@ __extends(::ConstantForward) = false
 __in_tail(c::ConstantForward, t) = __primal(t) >= __primal(c._tail.last_tenor)
 function force_of_interest(c::ConstantForward, t)
     __check_time(t, "instantaneous_forward")
+    t = __knot_time(t, c._tail.last_tenor)
     return __in_tail(c, t) ? __tail_forward(c._tail, t) : __interior_forward(c, t)
 end
 
