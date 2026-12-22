@@ -41,23 +41,25 @@ function __exponential_interval(c::ExponentialForward, a, b)
     h, dt = a - c.start, b - a
     return c.ufr * dt + (c.initial_forward - c.ufr) * exp(-c.α * h) * __decay_integral(c.α, dt)
 end
+# A time is converted (`__knot_time`) to compare it with `start` and for the exponential forward's own
+# arithmetic. The base curve gets the caller's time: a shift rule in it can depend on the exact time.
+__before_start(c::ExponentialForward, t) = __primal(__knot_time(t, c.start)) < __primal(c.start)
 function __log_discount(c::ExponentialForward, t)
     __check_time(t, "ExponentialForward")
-    t = __knot_time(t, c.start)
     __at_infinity(t) && return __log_discount_at_infinity(c)
-    __primal(t) < __primal(c.start) && return __log_discount(c.base, t)
-    return c._log_start + __exponential_interval(c, c.start, t)
+    __before_start(c, t) && return __log_discount(c.base, t)
+    return c._log_start + __exponential_interval(c, c.start, __knot_time(t, c.start))
 end
 function __log_interval(c::ExponentialForward, a, b)
     __check_time(a, "ExponentialForward")
     __check_time(b, "ExponentialForward")
-    a, b = __knot_time(a, c.start), __knot_time(b, c.start)
     a == b && return zero(c.ufr)
     __primal(b) < __primal(a) && return -__log_interval(c, b, a)
     __at_infinity(b) && return __log_discount(c, b) - __log_discount(c, a)
-    __primal(b) < __primal(c.start) && return __log_interval(c.base, a, b)
-    __primal(a) >= __primal(c.start) && return __exponential_interval(c, a, b)
-    return __log_interval(c.base, a, c.start) + __exponential_interval(c, c.start, b)
+    __before_start(c, b) && return __log_interval(c.base, a, b)
+    to = __knot_time(b, c.start)
+    __before_start(c, a) || return __exponential_interval(c, __knot_time(a, c.start), to)
+    return __log_interval(c.base, a, c.start) + __exponential_interval(c, c.start, to)
 end
 FinanceCore.discount(c::ExponentialForward, t) =
     __at_infinity(t) ? __discount_at_infinity(c) : exp(-__log_discount(c, t))
@@ -72,15 +74,13 @@ function FinanceCore.discount(c::ExponentialForward, a, b)
 end
 function force_of_interest(c::ExponentialForward, t)
     __check_time(t, "ExponentialForward")
-    t = __knot_time(t, c.start)
     __at_infinity(t) && return c.ufr
-    __primal(t) < __primal(c.start) && return force_of_interest(c.base, t)
-    return c.ufr + (c.initial_forward - c.ufr) * exp(-c.α * (t - c.start))
+    __before_start(c, t) && return force_of_interest(c.base, t)
+    return c.ufr + (c.initial_forward - c.ufr) * exp(-c.α * (__knot_time(t, c.start) - c.start))
 end
 function Base.zero(c::ExponentialForward, t)
-    t = __knot_time(t, c.start)
     __at_infinity(t) && return Continuous(c.ufr)
-    __primal(t) < __primal(c.start) && return zero(c.base, t)
+    __before_start(c, t) && return zero(c.base, t)
     return __zero_from_log_discount(c, t)
 end
 function __log_tail(c::ExponentialForward)
