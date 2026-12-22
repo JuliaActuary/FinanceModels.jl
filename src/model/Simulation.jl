@@ -45,6 +45,7 @@ simulation_times(path::RatePath) = copy(path.interp.t)
 # `t = 0` gets the same tolerance as the first step. Any other `t` throws.
 function __grid_index(ts::AbstractVector, t)
     n = length(ts)
+    t = Yield.__knot_time(t, last(ts))
     i = clamp(searchsortedfirst(ts, t), 1, n)
     k = (i > 1 && abs(t - ts[i - 1]) <= abs(t - ts[i])) ? i - 1 : i
     scale = n > 1 ? max(abs(ts[k]), ts[2] - ts[1]) : abs(ts[k])

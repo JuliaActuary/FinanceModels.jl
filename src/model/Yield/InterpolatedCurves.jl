@@ -105,6 +105,7 @@ end
 @inline __in_tail(c::AbstractInterpolatedZeroCurve, t) = !__extends(c) && t > __tail(c).last_tenor
 function Base.zero(c::AbstractInterpolatedZeroCurve, t)
     __check_time(t, "zero")
+    t = __knot_time(t, __tail(c).last_tenor)
     return Continuous(__in_tail(c, t) ? __tail(c)(t) : __interior_zero(c, t))
 end
 @inline __knot_log_discount(c::AbstractInterpolatedZeroCurve, t) =
@@ -129,6 +130,7 @@ instantaneous_forward(::AbstractInterpolatedZeroCurve, t)
 
 function force_of_interest(c::AbstractInterpolatedZeroCurve, t)
     __check_time(t, "instantaneous_forward")
+    t = __knot_time(t, __tail(c).last_tenor)
     (__extends(c) || t < __tail(c).last_tenor) || return __tail_forward(__tail(c), t)
     return __interior_forward(c, t)
 end
@@ -150,11 +152,13 @@ end
 # time is the curve's own L, `__knot_log_discount(c, t)`.
 function FinanceCore.discount(c::AbstractInterpolatedZeroCurve, t)
     __check_time(t, "discount")
+    t = __knot_time(t, __tail(c).last_tenor)
     isinf(t) && return __discount_at_infinity(c)
     return exp(-__knot_log_discount(c, t))
 end
 function __log_discount(c::AbstractInterpolatedZeroCurve, t)
     __check_time(t, "discount")
+    t = __knot_time(t, __tail(c).last_tenor)
     isinf(t) && return __log_discount_at_infinity(c)
     return __knot_log_discount(c, t)
 end

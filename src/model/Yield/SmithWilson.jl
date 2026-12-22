@@ -126,21 +126,22 @@ end
 #
 # with (aᵢ, sᵢ, eᵢ) = (α·uᵢ, sinh(-α·uᵢ), exp(-α·uᵢ)) stored in `_knots`, so a discount factor takes
 # one `exp` and one `sinh` however many knots there are, where calling `__H` took both for every
-# knot. These are `__H`'s operations in its order, and qbᵢ multiplies the kernel last, as it did, so
-# the sum is `__H`'s to the bit. Fitted to arbitrary prices, 1 + s can be negative, and so can the
-# discount factor.
+# knot. The cases are told apart by αuᵢ < αt, which are floats also where uᵢ or t is a `Rational`
+# (see `__knot_time`). These are `__H`'s operations in its order, and qbᵢ multiplies the kernel last,
+# as it did, so the sum is `__H`'s to the bit. Fitted to arbitrary prices, 1 + s can be negative, and
+# so can the discount factor.
 function __smith_wilson_s(sw::SmithWilson, t)
     αt = sw.α * t
     decay, growth = exp(-αt), sinh(-αt)
-    s = __smith_wilson_term(sw, 1, t, αt, decay, growth)
+    s = __smith_wilson_term(sw, 1, αt, decay, growth)
     @inbounds for i in 2:length(sw.u)
-        s += __smith_wilson_term(sw, i, t, αt, decay, growth)
+        s += __smith_wilson_term(sw, i, αt, decay, growth)
     end
     return s
 end
-Base.@propagate_inbounds function __smith_wilson_term(sw, i, t, αt, decay, growth)
+Base.@propagate_inbounds function __smith_wilson_term(sw, i, αt, decay, growth)
     a, sh, e = sw._knots[i]
-    return (sw.u[i] < t ? a + decay * sh : αt + e * growth) * sw.qb[i]
+    return (a < αt ? a + decay * sh : αt + e * growth) * sw.qb[i]
 end
 
 function FinanceCore.discount(sw::SmithWilson, t)
