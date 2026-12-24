@@ -248,6 +248,22 @@ end
 # folds at compile time.
 @inline __evalpoly_exact(x, cs) = evalpoly(x, map(c -> convert(typeof(float(__primal(x))), c), cs))
 
+# The factor ∫₀^τ e^{-as} ds = (1 - e^{-aτ})/a: the bond sensitivity B(τ) = -∂log P/∂r of Vasicek
+# and Hull-White, (at 2a) their variance factors, and the decaying part of an `ExponentialForward`'s
+# interval. It is τ at a = 0, also where aτ underflows.
+# The closed form is accurate for every other a, but its ForwardDiff derivative in `a` cancels as
+# aτ → 0, so |aτ| < 0.2 uses the Taylor polynomial of φ₂(x) = (e^{-x} - 1 + x)/x² (the factor is
+# τ(1 - xφ₂(x))), whose omitted terms are below Float64 rounding there. The series' coefficients are
+# exact in every precision, so their values at x = 0 are too; their truncation is set for Float64,
+# which bounds a wider type inside the band to about 4e-18 relative.
+const __AFFINE_SERIES_X = 0.2
+const __φ2_COEFFS = ntuple(k -> (-1)^(k - 1) // factorial(k + 1), 11)
+__φ2(x) = __evalpoly_exact(x, __φ2_COEFFS)
+@inline function __decay_integral(a, τ)
+    x = a * τ
+    return abs(x) < __AFFINE_SERIES_X ? τ * (1 - x * __φ2(x)) : -expm1(-x) / a
+end
+
 # x·y where an exact zero factor gives zero even when the other is infinite or NaN ("strong zero"),
 # applied to each product of the product rule, so a dual number's partials of every order follow the
 # same rule: a term whose weight is zero contributes nothing when its other factor, or a derivative
@@ -308,8 +324,14 @@ function __wexp(w::D, x::D) where {D <: ForwardDiff.Dual}
     return D(v, ForwardDiff.Partials(q))
 end
 
-# The float element type of a collection of reals, for a copy or an accumulator that keeps the values'
-# numeric type (BigFloat, dual numbers): the declared element type when concrete, otherwise the
-# promotion of the values' types. An untyped empty collection gives `Float64`: the promotion starts
-# from `Bool`, which every real type absorbs.
-__float_eltype(v) = float(isconcretetype(eltype(v)) ? eltype(v) : mapreduce(typeof, promote_type, v; init = Bool))
+# Equality and hashing by field, for a model that holds other models. Julia's default `==` compares
+# the arrays inside by identity, so two composites of equal curves, built separately, were unequal.
+__fields_equal(eq::F, a, b) where {F} = all(i -> eq(getfield(a, i), getfield(b, i)), 1:nfields(a))
+__hash_fields(m, h::UInt) = foldl((h, i) -> hash(getfield(m, i), h), 1:nfields(m); init = h)
+
+# The number type of a collection of reals: the declared element type when concrete, otherwise the
+# promotion of the values' types, which starts from `Bool`, the type every real type absorbs.
+# `__float_eltype` is its float type, for a copy or an accumulator that keeps the values' numeric
+# type (BigFloat, dual numbers). An untyped empty collection gives `Float64`.
+__float_eltype(v) = float(__eltype(v))
+__eltype(v) = isconcretetype(eltype(v)) ? eltype(v) : mapreduce(typeof, promote_type, v; init = Bool)

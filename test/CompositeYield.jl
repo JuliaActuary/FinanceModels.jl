@@ -150,3 +150,26 @@ end
     projected = Yield.ProjectedShift(__AnnualZeroCurve(), (τ, z, t) -> z + Continuous(0.01), 0.0)
     @test rate(zero(projected, 5.0)) ≈ log(1.06) + 0.01 rtol = 1.0e-14
 end
+
+@testset "models that hold curves are equal when their curves are" begin
+    # The curves store their knots in arrays, so these need a separately built copy, not the same object.
+    curve(r = 0.02) = ZeroRateCurve([r, 0.03, 0.035], [1.0, 5.0, 10.0], Spline.Linear())
+    spread = Yield.Constant(Continuous(0.01))
+    rule = (z, t) -> z + Continuous(0.001 * t)
+    phase = (τ, z, t) -> z + Continuous(0.001 * τ)
+    eurusd = FX.Pair(:EUR, :USD)
+    for build in (
+            c -> c + spread, c -> c - spread, c -> 0.8 * c, c -> c + rule,
+            c -> Yield.ForwardStarting(c, 1.0), c -> Yield.ProjectedShift(c, phase, 2.0),
+            c -> Yield.Blend(c, spread, 0.4, Yield.ZeroRates()), c -> Yield.Blend([c, spread], [0.4, 0.6], Yield.DiscountFactors()),
+            c -> Yield.ExponentialForward(c; start = 10.0, initial_forward = Continuous(0.04), ufr = Continuous(0.03), α = 0.1),
+            c -> (c + spread) + rule, c -> ShortRate.HullWhite(0.1, 0.01, c), c -> FX.Forwards(eurusd, 1.1, c, spread),
+        )
+        a, b, other = build(curve()), build(curve()), build(curve(0.021))
+        @test a == b && isequal(a, b) && hash(a) == hash(b)
+        @test a != other && !isequal(a, other) && hash(a) != hash(other)
+    end
+    @test curve() + spread != curve() - spread
+    @test 0.8 * curve() != 0.7 * curve()
+    @test Yield.ForwardStarting(curve(), 1.0) != 1.0 * curve()
+end

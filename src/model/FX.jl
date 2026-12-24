@@ -52,7 +52,7 @@ import ..AbstractModel
 import ..Bond
 import ..Yield
 import ..FinanceCore: Timepoint
-import ..__nominal, ..__frequency
+import ..__nominal, ..__frequency, ..__fields_equal, ..__hash_fields
 using ..FinanceCore
 
 abstract type AbstractFXModel <: AbstractModel end
@@ -186,6 +186,10 @@ struct Forwards{P <: Pair, S, D, F} <: AbstractFXModel
         return new{P, S, D, F}(pair, spot, domestic, foreign)
     end
 end
+
+Base.:(==)(a::Forwards, b::Forwards) = __fields_equal(==, a, b)
+Base.isequal(a::Forwards, b::Forwards) = __fields_equal(isequal, a, b)
+Base.hash(m::Forwards, h::UInt) = __hash_fields(m, hash(:FXForwards, h))
 
 FinanceCore.forward(m::Forwards, to) = m.spot * discount(m.foreign, to) / discount(m.domestic, to)
 (m::Forwards)(t) = FinanceCore.forward(m, t)

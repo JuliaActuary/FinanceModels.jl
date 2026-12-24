@@ -391,11 +391,7 @@ module Bond
 
 
     for op in (:ZCBPrice, :ZCBYield, :ParYield, :ParSwapYield, :CMTYield)
-        eval(
-            quote
-                $op(x::Vector; kwargs...) = $op.(x, float.(eachindex(x)); kwargs...)
-            end
-        )
+        @eval $op(x::Vector; kwargs...) = $op.(x, float.(eachindex(x)); kwargs...)
     end
 
 
@@ -635,8 +631,10 @@ cashflows_timepoints(qs) = __cashflows_timepoints(map(q -> collect(q), qs))
 # is assembled here, behind a call that knows the vectors' concrete type.
 function __cashflows_timepoints(cfs)
     # A time of -0.0 is the instant 0.0; adding zero makes it so for `unique` and the lookup.
-    timepoint(cf) = cf.time + zero(cf.time)
-    times = sort!(unique!([timepoint(cf) for contract_cashflows in cfs for cf in contract_cashflows]))
+    # Times of several number types, as from quotes at `1` and `2.0`, become one type.
+    T = __eltype([cf.time for contract_cashflows in cfs for cf in contract_cashflows])
+    timepoint(cf) = convert(T, cf.time) + zero(T)
+    times = sort!(unique!(T[timepoint(cf) for contract_cashflows in cfs for cf in contract_cashflows]))
     row = Dict(zip(times, eachindex(times)))
 
     # Keep the amounts' numeric type (BigFloat, dual numbers), but sum in floating point:

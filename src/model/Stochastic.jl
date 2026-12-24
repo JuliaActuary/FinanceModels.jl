@@ -125,6 +125,10 @@ module ShortRate
 
 end # module ShortRate
 
+Base.:(==)(a::ShortRate.HullWhite, b::ShortRate.HullWhite) = __fields_equal(==, a, b)
+Base.isequal(a::ShortRate.HullWhite, b::ShortRate.HullWhite) = __fields_equal(isequal, a, b)
+Base.hash(m::ShortRate.HullWhite, h::UInt) = __hash_fields(m, hash(:HullWhite, h))
+
 # ─── Closed-form discount (zero-coupon bond prices) ──────────────────────────
 
 function __initial_rate(m::ShortRate.Vasicek)
@@ -133,21 +137,6 @@ end
 
 function __initial_rate(m::ShortRate.CoxIngersollRoss)
     return __continuous(m.initial)
-end
-
-# The affine short-rate models' factor ∫₀^τ e^{-as} ds = (1 - e^{-aτ})/a: the bond sensitivity
-# B(τ) = -∂log P/∂r of Vasicek and Hull-White, and (at 2a) their variance factors. It is τ at a = 0.
-# The closed form is accurate for every other a, but its ForwardDiff derivative in `a` cancels as
-# aτ → 0, so |aτ| < 0.2 uses the Taylor polynomial of φ₂(x) = (e^{-x} - 1 + x)/x² (the factor is
-# τ(1 - xφ₂(x))), whose omitted terms are below Float64 rounding there. The series' coefficients are
-# exact in every precision, so their values at x = 0 are too; their truncation is set for Float64,
-# which bounds a wider type inside the band to about 4e-18 relative.
-const __AFFINE_SERIES_X = 0.2
-const __φ2_COEFFS = ntuple(k -> (-1)^(k - 1) // factorial(k + 1), 11)
-__φ2(x) = __evalpoly_exact(x, __φ2_COEFFS)
-@inline function __decay_integral(a, τ)
-    x = a * τ
-    return abs(x) < __AFFINE_SERIES_X ? τ * (1 - x * __φ2(x)) : -expm1(-x) / a
 end
 
 # Vasicek ZCB price P = A(τ) exp(-B(τ) r):
