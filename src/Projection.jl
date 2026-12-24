@@ -192,7 +192,9 @@ end
             # before issue), and the spread accrues simply over the stub
             (1 / discount(model, zero(t), t) - 1) + b.coupon_rate * t
         else
-            reference_rate = rate(freq(forward(model, t - 1 / freq_scalar, t)))
+            start = t - 1 / freq_scalar
+            start = start < 0 ? zero(start) : start   # issue, rounded below zero
+            reference_rate = rate(freq(forward(model, start, t)))
             (reference_rate + b.coupon_rate) / freq_scalar
         end
         amt = if t == last(ts)

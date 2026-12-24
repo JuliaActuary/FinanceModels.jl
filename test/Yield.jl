@@ -183,6 +183,30 @@ end
             @test cfs[2].amount ≈ exp(0.03 * 0.25) - 1 + 0.01 * 0.25
         end
 
+        @testset "whole periods in a rounded maturity" begin
+            # `5 * (1 / 12)` and `10 - 25 / 12` miss a whole number of months by a few ulps. The
+            # first floating coupon then looked back to before issue, and the schedule could open
+            # with a payment of about 1e-17 just after it.
+            m = fit(Spline.Linear(), ZCBYield.([0.03, 0.035, 0.041, 0.045, 0.0475], [0.5, 1.0, 2.0, 5.0, 10.0]), Fit.Bootstrap())
+            for months in 1:120, T in (months * (1 / 12), 10 - (120 - months) / 12, 30 - (360 - months) * (1 / 12))
+                fixed = collect(Bond.Fixed(0.06, Periodic(12), T))
+                @test length(fixed) == months
+                @test all(cf.amount == 0.06 / 12 for cf in fixed[1:(end - 1)])
+                floater = Bond.Floating(0.0, Periodic(12), T, "k")
+                @test pv(Models(m, Dict("k" => m)), floater) ≈ 1.0 atol = 1.0e-13
+                @test length(collect(Projection(floater, Dict("k" => NoLookbackCurve()), CashflowProjection()))) == months
+            end
+            @test ParYield(0.06, 5 * (1 / 12); frequency = 12).instrument.coupon_rate == 0.06
+            # a day past a whole number of months is still a stub
+            stub = collect(Bond.Fixed(0.06, Periodic(12), 1 + 1 / 365))
+            @test length(stub) == 13
+            @test stub[1].amount ≈ 0.06 / 365
+            # a longer bond opens with a stub, so the derivative in a whole-period maturity includes
+            # the accrual of a stub of length zero
+            fixed_price(T) = pv(Continuous(0.03), Bond.Fixed(0.06, Periodic(12), T))
+            @test ForwardDiff.derivative(fixed_price, 5.0) ≈ (fixed_price(5.0 + 1.0e-6) - fixed_price(5.0)) / 1.0e-6 rtol = 1.0e-4
+        end
+
         @testset "zero-spread floating leg telescopes to par on any schedule" begin
             m = fit(Spline.Linear(), ZCBYield.([0.03, 0.035, 0.041, 0.045, 0.0475], [0.5, 1.0, 2.0, 5.0, 10.0]), Fit.Bootstrap())
             for T in [0.05, 0.6, 2.3, 5.0, 5.3]
