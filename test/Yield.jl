@@ -197,6 +197,17 @@ end
                 @test length(collect(Projection(floater, Dict("k" => NoLookbackCurve()), CashflowProjection()))) == months
             end
             @test ParYield(0.06, 5 * (1 / 12); frequency = 12).instrument.coupon_rate == 0.06
+            # the schedule and the coupons agree on what is whole at the edge of the tolerance, and
+            # for other number types: the payments are level, or the first one accrues its short period
+            for (T, f) in (
+                    (0.1666666675, 12), (0.16666666750001, 12), (Float32(1 / 12), 12), (Float32(5 / 12), 12),
+                    (30 + 1 // 100000001, 1), (30 + 1 // 99999999, 1), (big"30.000000000039682", 252), (1.0e-9, 1), (1.0e-12, 12),
+                )
+                fixed = collect(Bond.Fixed(0.06, Periodic(f), T))
+                t = first(fixed).time
+                @test first(fixed).amount - (length(fixed) == 1) ≈ 0.06 * (Bond.__regular_schedule(T, f) ? 1 / f : t) atol = 1.0e-14
+                @test Bond.__regular_schedule(T, f) ? t > 0.99 / f : t < 1.0e-7
+            end
             # a day past a whole number of months is still a stub
             stub = collect(Bond.Fixed(0.06, Periodic(12), 1 + 1 / 365))
             @test length(stub) == 13
@@ -205,6 +216,10 @@ end
             # the accrual of a stub of length zero
             fixed_price(T) = pv(Continuous(0.03), Bond.Fixed(0.06, Periodic(12), T))
             @test ForwardDiff.derivative(fixed_price, 5.0) ≈ (fixed_price(5.0 + 1.0e-6) - fixed_price(5.0)) / 1.0e-6 rtol = 1.0e-4
+            # a floater without a spread is worth par at every maturity
+            ns = Yield.NelsonSiegel(1.0, 0.05, -0.02, 0.0)
+            floater_price(T) = pv(Models(ns), Bond.Floating(0.0, Periodic(12), T, :index))
+            @test maximum(abs(ForwardDiff.derivative(floater_price, months / 12)) for months in 1:120) < 1.0e-13
         end
 
         @testset "zero-spread floating leg telescopes to par on any schedule" begin
@@ -418,8 +433,7 @@ end
         mats = collect(0.5:0.5:10.0)
         qs = CMTYield.(cmt, mats)
         target_raw = [5.25, 5.5, 5.76, 6.02, 6.28, 6.55, 6.82, 6.87, 7.09, 7.2, 7.26, 7.31, 7.43, 7.48, 7.54, 7.67, 7.8, 7.79, 7.93, 8.07] ./ 100
-        targets = Periodic(2).(target_raw)
-        targets[1:2] .= Periodic(1)(target_raw[1:2]) # 1 year is a no-coupon, BEY yield, the rest are semiannual BEY
+        targets = Periodic(2).(target_raw)   # semiannual bond-equivalent, as the quotes are
 
         curves = [
             fit(Spline.Linear(), qs, Fit.Bootstrap()),
@@ -428,23 +442,39 @@ end
 
         @testset "curve bootstrapping choices" for curve in curves
             @testset "Fabozzi bootstrapped rates" for (r, mat, target) in zip(cmt, mats, targets)
-                @test zero(curve, mat) ≈ target atol = 0.0001
+                @test zero(curve, mat) ≈ target atol = 0.00005
             end
         end
 
         # Hull, problem 4.34
-        adj = ((1 + 0.051813 / 2)^2 - 1) * 100
-        cmt = [4.0816, adj, 5.4986, 5.862] ./ 100
+        cmt = [4.0816, 5.1813, 5.4986, 5.862] ./ 100
         mats = [0.5, 1.0, 1.5, 2.0]
         curve = fit(Spline.Linear(), CMTYield.(cmt, mats), Fit.Bootstrap())
         targets = Continuous.([4.0405, 5.1293, 5.4429, 5.8085] ./ 100)
         @testset "Hull bootstrapped rates" for (r, mat, target) in zip(cmt, mats, targets)
-            @test zero(curve, mat) ≈ target atol = 0.001
+            @test zero(curve, mat) ≈ target atol = 1.0e-6
         end
 
         # test that showing the curve doesn't error
         @test length(repr(curve)) > 0
 
+    end
+
+    @testset "CMT quotes of six months or less" begin
+        # 5% three months before the last coupon: 1.025 is due and 0.0125 has accrued on par
+        @test CMTYield(0.05, 0.25).price ≈ 1.0125 / 1.025
+        @test CMTYield(0.05, 0.5).price ≈ 1 / 1.025
+        @test CMTYield(Continuous(0.05), 0.25).price == CMTYield(Periodic(2)(Continuous(0.05)), 0.25).price
+        # one basis at every maturity: a flat curve has one yield at whole periods, and the quote
+        # just after six months is the quote at six months
+        flat = Yield.Constant(Periodic(0.05, 2))
+        @test all(implied_quote(flat, CMTYield, t) ≈ 0.05 for t in (0.5, 1, 1.5, 10))
+        @test implied_quote(flat, CMTYield, 0.5 + 1.0e-9) ≈ implied_quote(flat, CMTYield, 0.5 - 1.0e-9) atol = 1.0e-9
+        @test CMTYield(0.05, 1) == ParYield(0.05, 1)
+        # one element type for a curve's quotes
+        @test isconcretetype(eltype(CMTYield.([0.05, 0.05, 0.05], [1 / 12, 0.5, 10.0])))
+        # Treasury quotes published before December 2021: simple interest, the same at six months
+        @test ZCBPrice(1 / (1 + 0.05 * 0.5), 0.5).price == CMTYield(0.05, 0.5).price
     end
 
     @testset "OIS" begin
@@ -714,8 +744,7 @@ end
         mats = collect(0.5:0.5:10.0)
         qs = CMTYield.(cmt, mats)
         target_raw = [5.25, 5.5, 5.76, 6.02, 6.28, 6.55, 6.82, 6.87, 7.09, 7.2, 7.26, 7.31, 7.43, 7.48, 7.54, 7.67, 7.8, 7.79, 7.93, 8.07] ./ 100
-        targets = Periodic(2).(target_raw)
-        targets[1:2] .= Periodic(1)(target_raw[1:2]) # 1 year is a no-coupon, BEY yield, the rest are semiannual BEY
+        targets = Periodic(2).(target_raw)   # semiannual bond-equivalent, as the quotes are
 
         curves = [
             fit(Spline.Linear(), qs),
@@ -725,18 +754,17 @@ end
 
         @testset "curve bootstrapping choices" for curve in curves
             @testset "Fabozzi bootstrapped rates" for (r, mat, target) in zip(cmt, mats, targets)
-                @test zero(curve, mat) ≈ target atol = 0.0001
+                @test zero(curve, mat) ≈ target atol = 0.00005
             end
         end
 
         # Hull, problem 4.34
-        adj = ((1 + 0.051813 / 2)^2 - 1) * 100
-        cmt = [4.0816, adj, 5.4986, 5.862] ./ 100
+        cmt = [4.0816, 5.1813, 5.4986, 5.862] ./ 100
         mats = [0.5, 1.0, 1.5, 2.0]
         curve = fit(Spline.Linear(), CMTYield.(cmt, mats))
         targets = Continuous.([4.0405, 5.1293, 5.4429, 5.8085] ./ 100)
         @testset "Hull bootstrapped rates" for (r, mat, target) in zip(cmt, mats, targets)
-            @test zero(curve, mat) ≈ target atol = 0.001
+            @test zero(curve, mat) ≈ target atol = 1.0e-6
         end
 
         # test that showing the curve doesn't error

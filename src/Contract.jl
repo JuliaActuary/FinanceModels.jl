@@ -233,10 +233,15 @@ module Bond
     end
 
     """
-        CMTYield(yield,maturity)
+        CMTYield(yield, maturity)
         CMTYield(yield::Vector)
 
-    Returns a `Quote` for the correpsonding bond implied by the given bond equivalent `yield`, and assumes that instruments <= one year `maturity`` pay no coupons and that the rest pay semi-annual.
+    Return the `Quote` implied by a US Treasury constant-maturity (par curve) `yield`, a semiannual bond-equivalent yield at every maturity. A `Rate` is converted to that basis.
+
+    - Above six months, the quote is a par bond with semiannual coupons, as [`ParYield`](@ref).
+    - At six months or less, `yield` is the coupon `c` of a semiannual bond in its last coupon period, which trades at par plus accrued interest: `(1 + c / 2) * discount(maturity) = 1 + c * (1 / 2 - maturity)`. The `Quote` is the zero-coupon bond with that discount factor.
+
+    This is how the Treasury has [defined its curve](https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics/treasury-yield-curve-methodology) since December 2021. Yields under six months that it published before then match simple interest, `ZCBPrice(1 / (1 + yield * maturity), maturity)`.
 
     Use broadcasting to create a set of quotes given a collection of yields and maturities, e.g. `CMTYield.(yields, maturities)`.
 
@@ -250,15 +255,10 @@ module Bond
     ```
     """
     function CMTYield(yield, maturity)
-        # Assume maturity < 1 don't pay coupons and are therefore discount bonds
-        # Assume maturity > 1 pay coupons and are therefore par bonds
-        frequency = Periodic(2)
-        if maturity ≤ 1
-            return Quote(discount(yield, maturity), Fixed(0.0, Periodic(1), maturity))
-        else
-            # coupon paying par bond; ParYield solves any front-stub schedule to par
-            return ParYield(frequency(yield), maturity)
-        end
+        y = Periodic(2)(yield)
+        maturity > 1 / 2 && return ParYield(y, maturity)
+        c = rate(y)
+        return Quote((1 + c * (1 / 2 - maturity)) / (1 + c / 2), Fixed(0.0, Periodic(1), maturity))
     end
 
     """
@@ -324,12 +324,17 @@ module Bond
 
     # Bond utility funcs
 
-    # Whether a number of coupon periods is zero to the rounding of a computed maturity: `5 * (1 / 12)`
-    # and `10 - 25 / 12` miss a whole number of months by a few ulps. The bound, a third of a second
-    # for annual coupons, is the one caps, floors and swaptions have (`__check_integer_periods`). A
-    # zero that carries a derivative is not rounding: the accrual of a stub of length zero is what
-    # the derivative of a price in the maturity needs.
-    __is_rounding(periods) = abs(periods) < 1.0e-8 && iszero(periods - __primal(periods))
+    # The number of whole coupon periods in `maturity`, or 0 when it is not a whole number of them. A
+    # computed maturity may miss by its rounding: `5 * (1 / 12)` and `10 - 25 / 12` are a few ulps from
+    # a whole number of months. The bound, a third of a second for annual coupons, is the one caps,
+    # floors and swaptions have (`__check_integer_periods`). A difference that carries a derivative is
+    # not rounding: the accrual of a stub of length zero is part of a price's derivative in the maturity.
+    function __whole_periods(maturity, frequency)
+        periods = maturity * frequency
+        n = round(Int, __primal(periods))
+        miss = periods - n
+        return abs(miss) < 1.0e-8 && iszero(miss - __primal(miss)) ? n : 0
+    end
 
     """
         coupon_times(maturity, frequency)
@@ -354,12 +359,10 @@ module Bond
     function coupon_times(maturity, frequency)
         Δt = min(1 / frequency, maturity)
         times = maturity:-Δt:0
-        # a schedule of whole periods steps back to issue, where nothing is paid
-        if __is_rounding(last(times) * frequency)
-            return reverse(times[1:(end - 1)])
-        else
-            return reverse(times)
-        end
+        # The last step back can land on issue, where nothing is paid, or within rounding of it.
+        n = __whole_periods(maturity, frequency)
+        n = n > 0 ? n : length(times) - iszero(last(times))
+        return reverse(times[1:n])
     end
     coupon_times(b::AbstractBond) = coupon_times(b.maturity, b.frequency.frequency)
 
@@ -368,9 +371,9 @@ module Bond
 
     Whether `maturity` is a whole number of `1/frequency` coupon periods — i.e. the
     backward-anchored schedule from [`coupon_times`](@ref) starts a full period after
-    issue and has no short first stub. Both functions allow for rounding in `maturity`.
+    issue and has no short first stub. Both functions take that from `__whole_periods`.
     """
-    __regular_schedule(maturity, frequency) = __is_rounding(maturity * frequency - round(maturity * frequency))
+    __regular_schedule(maturity, frequency) = __whole_periods(maturity, frequency) > 0
 
     """
         __par_coupon(curve, maturity, frequency)
@@ -442,7 +445,7 @@ See [`Option.EuroCall`](@ref) and [`Option.EuroPut`](@ref).
 """
 module Option
     import ..FinanceCore: AbstractContract, Timepoint, Rate, Periodic
-    import ..__nominal, ..__frequency, ..__primal
+    import ..__nominal, ..__frequency
 
 
     """
