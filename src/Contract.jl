@@ -630,9 +630,12 @@ cashflows_timepoints(qs) = __cashflows_timepoints(map(q -> collect(q), qs))
 # contracts as a union that includes the abstract `Vector{Vector}`, which does not split. The matrix
 # is assembled here, behind a call that knows the vectors' concrete type.
 function __cashflows_timepoints(cfs)
+    # Times of several number types, as from quotes at `1` and `2.0`, become one type. With a float
+    # among them that is `Float64` or wider: `Float32` would move a payment at `100 // 3`.
+    alltimes = [cf.time for contract_cashflows in cfs for cf in contract_cashflows]
+    T = __eltype(alltimes)
+    T = !isconcretetype(eltype(alltimes)) && T <: AbstractFloat ? promote_type(T, Float64) : T
     # A time of -0.0 is the instant 0.0; adding zero makes it so for `unique` and the lookup.
-    # Times of several number types, as from quotes at `1` and `2.0`, become one type.
-    T = __eltype([cf.time for contract_cashflows in cfs for cf in contract_cashflows])
     timepoint(cf) = convert(T, cf.time) + zero(T)
     times = sort!(unique!(T[timepoint(cf) for contract_cashflows in cfs for cf in contract_cashflows]))
     row = Dict(zip(times, eachindex(times)))

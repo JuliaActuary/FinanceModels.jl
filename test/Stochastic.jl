@@ -1705,6 +1705,10 @@ end
         v = ShortRate.Vasicek(big(0.0), big(0.0), big(1.0), Continuous(big(0.0)))
         @test discount(v, big(1.0)) ≈ exp(big(1) / 6) rtol = 4eps(BigFloat)
         @test FinanceModels.__decay_integral(big(0.0), big(3.0)) == 3
+        # accurate to the type's own rounding on both sides of its narrower series band
+        for x in big(10.0) .^ (-9:0.5:0)
+            @test FinanceModels.__decay_integral(x, big(1.0)) ≈ setprecision(() -> -expm1(-x) / x, 1024) rtol = 4eps(BigFloat)
+        end
         @test FinanceModels.__vasicek_log_zcb(big(0.0), big"0.05", big(0.0), big"0.03", big(10.0)) ≈ big"0.3" rtol = 4eps(BigFloat)
     end
 end

@@ -106,6 +106,10 @@ using ForwardDiff
     unfitted = Yield.SmithWilson(ufr = 0.03, α = 0.1)
     @test typeof(fit(unfitted, mixed)) == typeof(fit(unfitted, floats))
     @test fit(unfitted, mixed) == fit(unfitted, floats)
+    # a Float32 maturity does not round the others, and exact ones stay exact
+    narrow = [ZCBPrice(0.97, 1.0f0), ZCBPrice(exp(-1.0), 100 // 3)]
+    @test discount(fit(unfitted, narrow), 100 // 3) ≈ exp(-1.0) rtol = 1.0e-13
+    @test FinanceModels.cashflows_timepoints([ZCBPrice(0.97, 1), ZCBPrice(0.9, 100 // 3)])[2] == [1, 100 // 3]
     # an empty quote set keeps a concrete amount type; an untyped one has none and gives Float64
     @test eltype(first(FinanceModels.cashflows_timepoints(Cashflow{Float32, Float64}[]))) == Float32
     @test eltype(first(FinanceModels.cashflows_timepoints(Cashflow{BigFloat, Float64}[]))) == BigFloat

@@ -253,15 +253,18 @@ end
 # interval. It is τ at a = 0, also where aτ underflows.
 # The closed form is accurate for every other a, but its ForwardDiff derivative in `a` cancels as
 # aτ → 0, so |aτ| < 0.2 uses the Taylor polynomial of φ₂(x) = (e^{-x} - 1 + x)/x² (the factor is
-# τ(1 - xφ₂(x))), whose omitted terms are below Float64 rounding there. The series' coefficients are
-# exact in every precision, so their values at x = 0 are too; their truncation is set for Float64,
-# which bounds a wider type inside the band to about 4e-18 relative.
+# τ(1 - xφ₂(x))), whose omitted terms are below Float64 rounding there. The coefficients are exact in
+# every precision, and a type wider than Float64 has a narrower band, where the first omitted term,
+# x¹²/13!, is below its own rounding.
 const __AFFINE_SERIES_X = 0.2
+__decay_series_x(::Type{<:Base.IEEEFloat}) = __AFFINE_SERIES_X
+__decay_series_x(::Type{T}) where {T <: AbstractFloat} = (factorial(13) * eps(T))^(1 / 12)
 const __φ2_COEFFS = ntuple(k -> (-1)^(k - 1) // factorial(k + 1), 11)
 __φ2(x) = __evalpoly_exact(x, __φ2_COEFFS)
 @inline function __decay_integral(a, τ)
     x = a * τ
-    return abs(x) < __AFFINE_SERIES_X ? τ * (1 - x * __φ2(x)) : -expm1(-x) / a
+    small = abs(x) < __decay_series_x(typeof(float(__primal(x))))
+    return small ? τ * (1 - x * __φ2(x)) : -expm1(-x) / a
 end
 
 # x·y where an exact zero factor gives zero even when the other is infinite or NaN ("strong zero"),

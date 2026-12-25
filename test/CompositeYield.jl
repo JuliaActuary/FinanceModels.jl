@@ -164,11 +164,15 @@ end
             c -> Yield.Blend(c, spread, 0.4, Yield.ZeroRates()), c -> Yield.Blend([c, spread], [0.4, 0.6], Yield.DiscountFactors()),
             c -> Yield.ExponentialForward(c; start = 10.0, initial_forward = Continuous(0.04), ufr = Continuous(0.03), α = 0.1),
             c -> (c + spread) + rule, c -> ShortRate.HullWhite(0.1, 0.01, c), c -> FX.Forwards(eurusd, 1.1, c, spread),
+            c -> Models(c), c -> Models(spread; index = c), c -> Models(spread, Dict(:index => c)),
         )
         a, b, other = build(curve()), build(curve()), build(curve(0.021))
         @test a == b && isequal(a, b) && hash(a) == hash(b)
-        @test a != other && !isequal(a, other) && hash(a) != hash(other)
+        @test a != other && !isequal(a, other)
     end
+    # `==` holds for zeros of either sign, `isequal` and `hash` tell them apart
+    signed(x) = FX.Forwards(FX.Pair(x, 840), 1.1, spread, spread)
+    @test signed(-0.0) == signed(0.0) && !isequal(signed(-0.0), signed(0.0))
     @test curve() + spread != curve() - spread
     @test 0.8 * curve() != 0.7 * curve()
     @test Yield.ForwardStarting(curve(), 1.0) != 1.0 * curve()

@@ -223,7 +223,7 @@ __log_discount_derivative(c, t) = ForwardDiff.derivative(s -> __log_discount(c, 
 The accumulation factor for the yield curve `yc` for times `from` through `to`.
 """
 function FinanceCore.accumulation(yc::AbstractYieldModel, time)
-    return 1 / discount(yc, time)
+    return 1 ./ discount(yc, time)
 end
 
 # the reversed interval, so each curve's own interval method applies

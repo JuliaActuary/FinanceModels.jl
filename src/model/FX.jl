@@ -105,6 +105,7 @@ Base.inv(p::Pair) = Pair(p.quote_currency, p.base)
 # compare equal, even across storage types — e.g. `String3("EUR")` vs `String7("EUR")`,
 # which CSV readers legitimately assign to different columns of the same codes
 Base.:(==)(a::Pair, b::Pair) = a.base == b.base && a.quote_currency == b.quote_currency
+Base.isequal(a::Pair, b::Pair) = isequal(a.base, b.base) && isequal(a.quote_currency, b.quote_currency)
 Base.hash(p::Pair, h::UInt) = hash(p.quote_currency, hash(p.base, hash(:FXPair, h)))
 Base.Broadcast.broadcastable(p::Pair) = Ref(p)
 Base.show(io::IO, p::Pair) = print(io, "FX.Pair(", repr(p.base), ", ", repr(p.quote_currency), ")")
