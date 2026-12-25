@@ -180,10 +180,11 @@ end
     freq = b.frequency # e.g. `Periodic(2)`
     freq_scalar = freq.frequency  # the 2 from `Periodic(2)`
     regular = Bond.__regular_schedule(b.maturity, freq_scalar)
+    start = zero(first(ts))
     for t in ts
         # Fix-in-advance: the coupon paid at t reflects the forward rate
-        # observed at the START of the accrual period — [t - 1/freq, t] for a
-        # whole period, [0, t₁] for the short first stub of a non-whole maturity.
+        # observed at the START of the accrual period, which is the previous payment,
+        # or issue: for the first whole period and for the short first stub alike.
         # This matches the standard market convention for FRNs and Ibor coupons,
         # and avoids referencing a rate beyond the bond's maturity for the final coupon.
         coup = if !regular && t == first(ts)
@@ -192,7 +193,7 @@ end
             # before issue), and the spread accrues simply over the stub
             (1 / discount(model, zero(t), t) - 1) + b.coupon_rate * t
         else
-            reference_rate = rate(freq(forward(model, t - 1 / freq_scalar, t)))
+            reference_rate = rate(freq(forward(model, start, t)))
             (reference_rate + b.coupon_rate) / freq_scalar
         end
         amt = if t == last(ts)
@@ -202,6 +203,7 @@ end
         end
         cf = Cashflow(amt, t)
         val = @next(rf, val, cf)
+        start = t
     end
     return complete(rf, val)
 end
