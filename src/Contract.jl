@@ -628,16 +628,18 @@ julia> FinanceModels.cashflows_timepoints(ParYield.([0.04,0.02,0.04],[1,4,4]))
 """
 cashflows_timepoints(qs) = __cashflows_timepoints(map(q -> collect(q), qs))
 
+# The type of the timepoints. Times of several number types, as from quotes at `1` and `2.0`, become
+# one, which with a float among them is `Float64` or wider: `Float32` would move a payment at `100 // 3`.
+__time_type(ts) = isconcretetype(eltype(ts)) ? eltype(ts) : __widen_float(__eltype(ts))
+__widen_float(::Type{T}) where {T} = T
+__widen_float(::Type{T}) where {T <: AbstractFloat} = promote_type(T, Float64)
+
 # `cfs` holds each contract's cashflows. Inference gives `collect` of a coupon bond only as one of
 # two vector types (a bond without cashflows collects to `Union{}[]`), and so `map` over the
 # contracts as a union that includes the abstract `Vector{Vector}`, which does not split. The matrix
 # is assembled here, behind a call that knows the vectors' concrete type.
 function __cashflows_timepoints(cfs)
-    # Times of several number types, as from quotes at `1` and `2.0`, become one type. With a float
-    # among them that is `Float64` or wider: `Float32` would move a payment at `100 // 3`.
-    alltimes = [cf.time for contract_cashflows in cfs for cf in contract_cashflows]
-    T = __eltype(alltimes)
-    T = !isconcretetype(eltype(alltimes)) && T <: AbstractFloat ? promote_type(T, Float64) : T
+    T = __time_type([cf.time for contract_cashflows in cfs for cf in contract_cashflows])
     # A time of -0.0 is the instant 0.0; adding zero makes it so for `unique` and the lookup.
     timepoint(cf) = convert(T, cf.time) + zero(T)
     times = sort!(unique!(T[timepoint(cf) for contract_cashflows in cfs for cf in contract_cashflows]))
