@@ -222,12 +222,17 @@ the quoted instrument:
 | `ZCBYield(r, t)` | zero-coupon bond | at maturity | annual effective for a scalar `r`, or the `Rate`'s own |
 | `ZCBPrice(p, t)` | zero-coupon bond | at maturity | price |
 | `ParYield(r, t; frequency = 2)` | par bond | `frequency`, or a `Periodic` rate's own | nominal at that frequency |
-| `CMTYield(r, t)` | US Treasury constant-maturity yield | at maturity for `t ≤ 1`; semiannual otherwise | annual effective for `t ≤ 1`; semiannual bond-equivalent otherwise |
+| `CMTYield(r, t)` | US Treasury constant-maturity yield | at maturity for `t ≤ 1/2`; semiannual otherwise | semiannual bond-equivalent |
 | `OISYield(r, t)` | overnight index swap | at maturity for `t ≤ 1`; annual otherwise | annual |
 | `ParSwapYield(r, t; frequency)` | par swap fixed leg | required `frequency` | nominal at that frequency |
 
 FinanceModels measures time in year fractions, so day-count conventions are not
 modeled.
+
+A `CMTYield` of six months or less is the coupon of a semiannual bond in its last
+coupon period, priced at par plus accrued interest, which is how the Treasury has
+defined its par yield curve since December 2021. See
+[`CMTYield`](@ref FinanceModels.Bond.CMTYield) for yields published before then.
 
 ## Available Contracts & Modules
 

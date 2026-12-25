@@ -134,20 +134,20 @@ using ForwardDiff
                 family in (ZCBPrice, ZCBYield, CMTYield, OISYield, ParYield),
                 t in (0.1, 0.25, 0.5, 1, 1.0, 1.5, 2, 2.25, 5.0, 10, 30.0)
             stub = (family === ParYield && !Bond.__regular_schedule(t, 2)) ||
-                (family === CMTYield && t > 1 && !Bond.__regular_schedule(t, 2)) ||
+                (family === CMTYield && t > 0.5 && !Bond.__regular_schedule(t, 2)) ||
                 (family === OISYield && t > 1 && !Bond.__regular_schedule(t, 1))
             @test (closed(curve, family, t) === nothing) == stub
             solve(q, T) = family(q, T)
             @test implied_quote(curve, family, t) ≈ implied_quote(curve, solve, t) rtol = 1.0e-12 atol = 1.0e-14
         end
-        # The conventions of the constructors: a CMT or OIS quote of a year or less is an
-        # annual-effective zero-coupon yield, and a longer one a par yield, semiannual for a CMT
-        # quote and annual for an OIS quote.
+        # The conventions of the constructors: an OIS quote of a year or less is an annual-effective
+        # zero-coupon yield, and a longer one an annual par yield. A CMT quote is a semiannual par yield.
         for t in (0.25, 0.5, 1, 1.0)
-            @test implied_quote(mc, CMTYield, t) === implied_quote(mc, ZCBYield, t)
             @test implied_quote(mc, OISYield, t) === implied_quote(mc, ZCBYield, t)
         end
-        @test implied_quote(mc, CMTYield, 7.0) === implied_quote(mc, ParYield, 7.0)
+        for t in (0.5, 1, 1.0, 7.0)
+            @test implied_quote(mc, CMTYield, t) ≈ implied_quote(mc, ParYield, t) rtol = 1.0e-14
+        end
         @test implied_quote(mc, OISYield, 7.0) ≈ implied_quote(mc, (r, t) -> ParYield(r, t; frequency = 1), 7.0) rtol = 1.0e-12
         # exact on a flat curve, where the solve is accurate to a few times eps
         @test implied_quote(Yield.Constant(0.03), ZCBYield, 0.1) ≈ 0.03 atol = 1.0e-15

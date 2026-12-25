@@ -233,10 +233,15 @@ module Bond
     end
 
     """
-        CMTYield(yield,maturity)
+        CMTYield(yield, maturity)
         CMTYield(yield::Vector)
 
-    Returns a `Quote` for the correpsonding bond implied by the given bond equivalent `yield`, and assumes that instruments <= one year `maturity`` pay no coupons and that the rest pay semi-annual.
+    Return the `Quote` implied by a US Treasury constant-maturity (par curve) `yield`, a semiannual bond-equivalent yield at every maturity. A `Rate` is converted to that basis.
+
+    - Above six months, the quote is a par bond with semiannual coupons, as [`ParYield`](@ref).
+    - At six months or less, `yield` is the coupon `c` of a semiannual bond in its last coupon period, which trades at par plus accrued interest: `(1 + c / 2) * discount(maturity) = 1 + c * (1 / 2 - maturity)`. The `Quote` is the zero-coupon bond with that discount factor.
+
+    This is how the Treasury has [defined its curve](https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics/treasury-yield-curve-methodology) since December 2021. Yields under six months that it published before then match simple interest, `ZCBPrice(1 / (1 + yield * maturity), maturity)`.
 
     Use broadcasting to create a set of quotes given a collection of yields and maturities, e.g. `CMTYield.(yields, maturities)`.
 
@@ -250,15 +255,10 @@ module Bond
     ```
     """
     function CMTYield(yield, maturity)
-        # Assume maturity < 1 don't pay coupons and are therefore discount bonds
-        # Assume maturity > 1 pay coupons and are therefore par bonds
-        frequency = Periodic(2)
-        if maturity ≤ 1
-            return Quote(discount(yield, maturity), Fixed(0.0, Periodic(1), maturity))
-        else
-            # coupon paying par bond; ParYield solves any front-stub schedule to par
-            return ParYield(frequency(yield), maturity)
-        end
+        y = Periodic(2)(yield)
+        maturity > 1 / 2 && return ParYield(y, maturity)
+        c = rate(y)
+        return Quote((1 + c * (1 / 2 - maturity)) / (1 + c / 2), Fixed(0.0, Periodic(1), maturity))
     end
 
     """
