@@ -197,6 +197,17 @@ end
                 @test length(collect(Projection(floater, Dict("k" => NoLookbackCurve()), CashflowProjection()))) == months
             end
             @test ParYield(0.06, 5 * (1 / 12); frequency = 12).instrument.coupon_rate == 0.06
+            # the schedule and the coupons agree on what is whole at the edge of the tolerance, and
+            # for other number types: the payments are level, or the first one accrues its short period
+            for (T, f) in (
+                    (0.1666666675, 12), (0.16666666750001, 12), (Float32(1 / 12), 12), (Float32(5 / 12), 12),
+                    (30 + 1 // 100000001, 1), (30 + 1 // 99999999, 1), (big"30.000000000039682", 252), (1.0e-9, 1), (1.0e-12, 12),
+                )
+                fixed = collect(Bond.Fixed(0.06, Periodic(f), T))
+                t = first(fixed).time
+                @test first(fixed).amount - (length(fixed) == 1) ≈ 0.06 * (Bond.__regular_schedule(T, f) ? 1 / f : t) atol = 1.0e-14
+                @test Bond.__regular_schedule(T, f) ? t > 0.99 / f : t < 1.0e-7
+            end
             # a day past a whole number of months is still a stub
             stub = collect(Bond.Fixed(0.06, Periodic(12), 1 + 1 / 365))
             @test length(stub) == 13
@@ -205,6 +216,10 @@ end
             # the accrual of a stub of length zero
             fixed_price(T) = pv(Continuous(0.03), Bond.Fixed(0.06, Periodic(12), T))
             @test ForwardDiff.derivative(fixed_price, 5.0) ≈ (fixed_price(5.0 + 1.0e-6) - fixed_price(5.0)) / 1.0e-6 rtol = 1.0e-4
+            # a floater without a spread is worth par at every maturity
+            ns = Yield.NelsonSiegel(1.0, 0.05, -0.02, 0.0)
+            floater_price(T) = pv(Models(ns), Bond.Floating(0.0, Periodic(12), T, :index))
+            @test maximum(abs(ForwardDiff.derivative(floater_price, months / 12)) for months in 1:120) < 1.0e-13
         end
 
         @testset "zero-spread floating leg telescopes to par on any schedule" begin

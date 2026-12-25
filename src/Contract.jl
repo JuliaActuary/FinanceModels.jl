@@ -324,12 +324,17 @@ module Bond
 
     # Bond utility funcs
 
-    # Whether a number of coupon periods is zero to the rounding of a computed maturity: `5 * (1 / 12)`
-    # and `10 - 25 / 12` miss a whole number of months by a few ulps. The bound, a third of a second
-    # for annual coupons, is the one caps, floors and swaptions have (`__check_integer_periods`). A
-    # zero that carries a derivative is not rounding: the accrual of a stub of length zero is what
-    # the derivative of a price in the maturity needs.
-    __is_rounding(periods) = abs(periods) < 1.0e-8 && iszero(periods - __primal(periods))
+    # The number of whole coupon periods in `maturity`, or 0 when it is not a whole number of them. A
+    # computed maturity may miss by its rounding: `5 * (1 / 12)` and `10 - 25 / 12` are a few ulps from
+    # a whole number of months. The bound, a third of a second for annual coupons, is the one caps,
+    # floors and swaptions have (`__check_integer_periods`). A difference that carries a derivative is
+    # not rounding: the accrual of a stub of length zero is part of a price's derivative in the maturity.
+    function __whole_periods(maturity, frequency)
+        periods = maturity * frequency
+        n = round(Int, __primal(periods))
+        miss = periods - n
+        return abs(miss) < 1.0e-8 && iszero(miss - __primal(miss)) ? n : 0
+    end
 
     """
         coupon_times(maturity, frequency)
@@ -354,12 +359,10 @@ module Bond
     function coupon_times(maturity, frequency)
         Δt = min(1 / frequency, maturity)
         times = maturity:-Δt:0
-        # a schedule of whole periods steps back to issue, where nothing is paid
-        if __is_rounding(last(times) * frequency)
-            return reverse(times[1:(end - 1)])
-        else
-            return reverse(times)
-        end
+        # The last step back can land on issue, where nothing is paid, or within rounding of it.
+        n = __whole_periods(maturity, frequency)
+        n = n > 0 ? n : length(times) - iszero(last(times))
+        return reverse(times[1:n])
     end
     coupon_times(b::AbstractBond) = coupon_times(b.maturity, b.frequency.frequency)
 
@@ -368,9 +371,9 @@ module Bond
 
     Whether `maturity` is a whole number of `1/frequency` coupon periods — i.e. the
     backward-anchored schedule from [`coupon_times`](@ref) starts a full period after
-    issue and has no short first stub. Both functions allow for rounding in `maturity`.
+    issue and has no short first stub. Both functions take that from `__whole_periods`.
     """
-    __regular_schedule(maturity, frequency) = __is_rounding(maturity * frequency - round(maturity * frequency))
+    __regular_schedule(maturity, frequency) = __whole_periods(maturity, frequency) > 0
 
     """
         __par_coupon(curve, maturity, frequency)
@@ -446,7 +449,7 @@ See [`Option.EuroCall`](@ref) and [`Option.EuroPut`](@ref).
 """
 module Option
     import ..FinanceCore: AbstractContract, Timepoint, Rate, Periodic
-    import ..__nominal, ..__frequency, ..__primal
+    import ..__nominal, ..__frequency
 
 
     """
