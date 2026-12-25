@@ -67,7 +67,7 @@ Return the quote `x` for which `family(x, maturity)` reprices on `curve`, so tha
 [`ZCBYield`](@ref FinanceModels.Bond.ZCBYield), [`ZCBPrice`](@ref FinanceModels.Bond.ZCBPrice),
 or a closure like `(r, t) -> ParYield(r, t; frequency = 1)`. The result is a number in the
 family's own convention: for example an annual-effective rate for `ZCBYield`,
-a semiannual par yield for `CMTYield` beyond one year, or a price for `ZCBPrice`. Wrap it
+a semiannual bond-equivalent yield for `CMTYield`, or a price for `ZCBPrice`. Wrap it
 when that convention is known, for example `Periodic(implied_quote(curve, CMTYield, 10.0), 2)`.
 See [Rate conventions](@ref rate-conventions).
 
@@ -132,12 +132,17 @@ function __closed_form_quote(curve, family::typeof(ZCBYield), maturity)
     __ad_depth(maturity) == 0 && maturity > 0 || return nothing
     return __zero_coupon_yield(curve, family, maturity)
 end
-# CMT and OIS quotes of a year or less pay once at maturity, at the price `discount(yield,
-# maturity)`, as `ZCBYield` does; longer ones are par bonds paying twice a year and once a year.
+# A CMT quote is a semiannual par yield. In the last coupon period it is the coupon `c` that prices
+# the bond at par plus accrued interest: `(1 + c/2)·D = 1 + c·(1/2 - T)`, so
+# `c = (1 - D) / (T - (1 - D)/2)`.
 function __closed_form_quote(curve, family::typeof(CMTYield), maturity)
     __ad_depth(maturity) == 0 && maturity > 0 || return nothing
-    return maturity <= 1 ? __zero_coupon_yield(curve, family, maturity) : __par_quote(curve, maturity, 2)
+    maturity > 1 / 2 && return __par_quote(curve, maturity, 2)
+    loss = 1 - FinanceCore.present_value(curve, family(0.0, maturity).instrument)
+    return loss / (maturity - loss / 2)
 end
+# An OIS quote of a year or less pays once at maturity, at the price `discount(yield, maturity)`, as
+# `ZCBYield` does; a longer one is a par bond paying once a year.
 function __closed_form_quote(curve, family::typeof(OISYield), maturity)
     __ad_depth(maturity) == 0 && maturity > 0 || return nothing
     return maturity <= 1 ? __zero_coupon_yield(curve, family, maturity) : __par_quote(curve, maturity, 1)
