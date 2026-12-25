@@ -24,6 +24,8 @@
 
             @test discount(c, 0) == 1.0
             @test discount(c, 10) ≈ 1 / accumulation(c, 10)
+            # a parametric curve takes a vector of times
+            @test accumulation(c, [1.0, 10.0]) == [accumulation(c, 1.0), accumulation(c, 10.0)]
 
         end
 

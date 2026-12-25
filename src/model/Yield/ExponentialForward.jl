@@ -27,15 +27,6 @@ struct ExponentialForward{C, T, F, U, A, L} <: AbstractYieldModel
     end
 end
 
-# Stable even when α*dt underflows: dividing expm1(-α*dt) by α alone
-# would then return zero instead of dt, and lose the initial-forward limit.
-function __decay_integral(α, dt)
-    x = α * dt
-    threshold = sqrt(eps(one(float(__primal(x)))))
-    abs(__primal(x)) < threshold && return dt * (1 - x / 2 + x^2 / 6 - x^3 / 24)
-    return -expm1(-x) / α
-end
-
 # Integrate over a tail interval directly, avoiding cancellation of large cumulative logs.
 function __exponential_interval(c::ExponentialForward, a, b)
     h, dt = a - c.start, b - a

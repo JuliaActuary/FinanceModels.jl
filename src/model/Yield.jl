@@ -6,7 +6,8 @@ import ..ReadOnlyVector
 import ..DataInterpolations
 import ..Bond: coupon_times, __regular_schedule, __par_coupon, ZCBPrice, ZCBYield, CMTYield, OISYield, ParYield
 import ..__implicit_root, ..__primal, ..__ad_depth, ..__evalpoly_exact, ..__float_eltype, ..__continuous, ..__frequency
-import ..__strong_zero_mul, ..__strong_zero_log, ..__wexp
+import ..__strong_zero_mul, ..__strong_zero_log, ..__wexp, ..__decay_integral
+import ..__fields_equal, ..__hash_fields
 import ..ForwardDiff
 import ..Roots
 import ..Accessors
@@ -40,5 +41,14 @@ include("Yield/Blend.jl")
 include("Yield/Composition.jl")
 include("Yield/YieldShifts.jl")
 include("Yield/QuoteShift.jl")
+
+# The curves that hold other curves are equal when their fields are, as the curves they hold are.
+for T in (:CompositeYield, :ScaledYield, :ForwardStarting, :ExponentialForward, :Blend, :TenorShift, :ProjectedShift)
+    @eval begin
+        Base.:(==)(a::$T, b::$T) = __fields_equal(==, a, b)
+        Base.isequal(a::$T, b::$T) = __fields_equal(isequal, a, b)
+        Base.hash(c::$T, h::UInt) = __hash_fields(c, hash($(QuoteNode(T)), h))
+    end
+end
 
 end

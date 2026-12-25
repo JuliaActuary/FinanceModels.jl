@@ -50,7 +50,7 @@ function __grid_index(ts::AbstractVector, t)
     k = (i > 1 && abs(t - ts[i - 1]) <= abs(t - ts[i])) ? i - 1 : i
     scale = n > 1 ? max(abs(ts[k]), ts[2] - ts[1]) : abs(ts[k])
     abs(t - ts[k]) <= 8eps(float(scale)) && return k
-    where = if isnan(t)
+    place = if isnan(t)
         "not a number"
     elseif t > last(ts)
         "beyond the path's last simulated time $(last(ts))"
@@ -60,7 +60,7 @@ function __grid_index(ts::AbstractVector, t)
         j = searchsortedlast(ts, t)
         "between the simulated times $(ts[j]) and $(ts[j + 1])"
     end
-    throw(DomainError(t, "the time is $where; the simulation has no state there. `FinanceModels.simulation_times(path)` lists the path's times"))
+    throw(DomainError(t, "the time is $place; the simulation has no state there. `FinanceModels.simulation_times(path)` lists the path's times"))
 end
 
 # The time grid of a simulation: `simulation_steps(horizon, timestep).nsteps` steps of `dt`.

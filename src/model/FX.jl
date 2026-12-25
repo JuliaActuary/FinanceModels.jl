@@ -52,7 +52,7 @@ import ..AbstractModel
 import ..Bond
 import ..Yield
 import ..FinanceCore: Timepoint
-import ..__nominal, ..__frequency
+import ..__nominal, ..__frequency, ..__fields_equal, ..__hash_fields
 using ..FinanceCore
 
 abstract type AbstractFXModel <: AbstractModel end
@@ -105,6 +105,7 @@ Base.inv(p::Pair) = Pair(p.quote_currency, p.base)
 # compare equal, even across storage types — e.g. `String3("EUR")` vs `String7("EUR")`,
 # which CSV readers legitimately assign to different columns of the same codes
 Base.:(==)(a::Pair, b::Pair) = a.base == b.base && a.quote_currency == b.quote_currency
+Base.isequal(a::Pair, b::Pair) = isequal(a.base, b.base) && isequal(a.quote_currency, b.quote_currency)
 Base.hash(p::Pair, h::UInt) = hash(p.quote_currency, hash(p.base, hash(:FXPair, h)))
 Base.Broadcast.broadcastable(p::Pair) = Ref(p)
 Base.show(io::IO, p::Pair) = print(io, "FX.Pair(", repr(p.base), ", ", repr(p.quote_currency), ")")
@@ -186,6 +187,10 @@ struct Forwards{P <: Pair, S, D, F} <: AbstractFXModel
         return new{P, S, D, F}(pair, spot, domestic, foreign)
     end
 end
+
+Base.:(==)(a::Forwards, b::Forwards) = __fields_equal(==, a, b)
+Base.isequal(a::Forwards, b::Forwards) = __fields_equal(isequal, a, b)
+Base.hash(m::Forwards, h::UInt) = __hash_fields(m, hash(:FXForwards, h))
 
 FinanceCore.forward(m::Forwards, to) = m.spot * discount(m.foreign, to) / discount(m.domestic, to)
 (m::Forwards)(t) = FinanceCore.forward(m, t)

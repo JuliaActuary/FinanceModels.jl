@@ -33,6 +33,14 @@ struct __EveryKey{I}
 end
 Base.getindex(s::__EveryKey, key) = s.index
 
+for T in (:Models, :__EveryKey)
+    @eval begin
+        Base.:(==)(a::$T, b::$T) = __fields_equal(==, a, b)
+        Base.isequal(a::$T, b::$T) = __fields_equal(isequal, a, b)
+        Base.hash(m::$T, h::UInt) = __hash_fields(m, hash($(QuoteNode(T)), h))
+    end
+end
+
 Base.getindex(m::Models, key) = m.store[key]
 # An FX model reports in its quote currency, also as the model of `Models` (see `__denomination`)
 __denomination(m::Models{<:FX.Forwards}) = __denomination(m.model)

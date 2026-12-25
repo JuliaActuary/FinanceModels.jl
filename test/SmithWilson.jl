@@ -99,6 +99,17 @@ using ForwardDiff
     @test big_sum[1] == big"0.1" + big"0.2"
     dual_sum, _ = FinanceModels.cashflows_timepoints([[Cashflow(dual_amount, 1.0), Cashflow(dual_amount, 1.0)]])
     @test dual_sum[1] == 2 * dual_amount
+    # maturities of several number types become one, so the curve's knots are concretely typed
+    mixed = [ZCBPrice(0.97, 1), ZCBPrice(0.93, 2.0), ZCBPrice(0.9, 5 // 2)]
+    @test FinanceModels.cashflows_timepoints(mixed)[2] isa Vector{Float64}
+    floats = [ZCBPrice(0.97, 1.0), ZCBPrice(0.93, 2.0), ZCBPrice(0.9, 2.5)]
+    unfitted = Yield.SmithWilson(ufr = 0.03, α = 0.1)
+    @test typeof(fit(unfitted, mixed)) == typeof(fit(unfitted, floats))
+    @test fit(unfitted, mixed) == fit(unfitted, floats)
+    # a Float32 maturity does not round the others, and exact ones stay exact
+    narrow = [ZCBPrice(0.97, 1.0f0), ZCBPrice(exp(-1.0), 100 // 3)]
+    @test discount(fit(unfitted, narrow), 100 // 3) ≈ exp(-1.0) rtol = 1.0e-13
+    @test FinanceModels.cashflows_timepoints([ZCBPrice(0.97, 1), ZCBPrice(0.9, 100 // 3)])[2] == [1, 100 // 3]
     # an empty quote set keeps a concrete amount type; an untyped one has none and gives Float64
     @test eltype(first(FinanceModels.cashflows_timepoints(Cashflow{Float32, Float64}[]))) == Float32
     @test eltype(first(FinanceModels.cashflows_timepoints(Cashflow{BigFloat, Float64}[]))) == BigFloat
