@@ -765,7 +765,9 @@ using ForwardDiff
         qs = ZCBYield.([0.02, 0.025, 0.03], [1.0, 2.0, 5.0])
         fitted = fit(Spline.MonotoneConvex(), qs)
         @test fitted isa Yield.MonotoneConvex
-        @test fit(Spline.MonotoneConvex(), qs, Fit.Loss(x -> x^2)) isa Yield.MonotoneConvex
+        solved = fit(Spline.MonotoneConvex(), qs, Fit.Loss(x -> x^2))
+        @test solved isa Yield.MonotoneConvex
+        @test rate.(knot_rates(solved)) ≈ rate.(knot_rates(fitted)) atol = 1.0e-7
         # the default loss is the squared loss (coupon bonds, because `qs` needs no solver by default)
         pars = ParYield.([0.02, 0.025, 0.03], [1.0, 2.0, 5.0])
         @test fit(Spline.MonotoneConvex(), pars, Fit.Loss(x -> x^2)) == fit(Spline.MonotoneConvex(), pars)

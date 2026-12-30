@@ -38,20 +38,34 @@ using ForwardDiff
         @test knots(fit(Spline.Linear(), ZCBPrice.([0.99, 0.95, 0.9], thirds))) ≈ -log.([0.99, 0.95, 0.9]) ./ thirds
         f32 = fit(Spline.Linear(), ZCBPrice.(Float32[0.9, 0.8], Float32[1, 2]))
         @test typeof(f32) == typeof(fit(Spline.Linear(), ZCBPrice.(Float32[0.9, 0.8], Float32[1, 2]), squares))
-        # quotes of different types: `OISYield` is a single cashflow up to one year
+        # quotes of different types
         @test knots(fit(Spline.Linear(), [ZCBPrice(0.97, 1), ZCBPrice(0.9, 2.5)])) ≈ [-log(0.97), -log(0.9) / 2.5]
+    end
+
+    @testset "a matrix of quotes at a curve's knots" begin
+        c = ZeroRateCurve(fill(0.05, 6), tenors, Spline.Linear())
+        @test fit(c, reshape(zcbs, 2, 3)) == fit(c, zcbs)
     end
 
     @testset "the solver still runs" begin
         same(model, quotes) = @test isequal(fit(model, quotes), fit(model, quotes, squares))
+        same(Spline.Linear(), OISYield.([0.03, 0.032, 0.035], [0.25, 0.5, 1.0]))      # bonds without coupons
+        same(Spline.Linear(), ZCBPrice.([0.97, -0.1], [1.0, 2.0]))                    # no rate gives this price
         same(Spline.Linear(), OISYield.([0.03, 0.035, 0.04], [0.5, 1.0, 5.0]))        # a coupon bond
         same(Spline.Linear(), ZCBPrice.([1.0, 0.9], [0.0, 2.0]))                      # a maturity of zero
         same(ZeroRateCurve(fill(0.05, 3), [1.0, 5.0, 30.0], Spline.Linear()), zcbs)   # fewer knots than quotes
         same(ZeroRateCurve(fill(0.05, 6), tenors .+ 0.1, Spline.Linear()), zcbs)      # knots between the quotes
+        # Float32 knots, which are not at the quotes' Float64 maturities
+        off = [29.0, 30 + 1 / 12]
+        same(ZeroRateCurve([0.04, 0.04], Float32.(off), Spline.Linear()), ZCBPrice.([0.31, 0.3], off))
         # a loss that is not smallest at a price error of zero
         c = fit(Spline.Linear(), zcbs, Fit.Loss(x -> (x - 0.01)^2))
         @test all(q -> present_value(c, q.instrument) ≈ q.price + 0.01, zcbs)
         # solver settings
+        optimizer = FinanceModels.OptimizationOptimJL.LBFGS()
+        solved = fit(Spline.MonotoneConvex(), zcbs; optimizer)
+        @test solved == fit(Spline.MonotoneConvex(), zcbs, squares)
+        @test solved != fit(Spline.MonotoneConvex(), zcbs)
         @test_throws FinanceModels.FitConvergenceError fit(Spline.MonotoneConvex(), zcbs; solve_kwargs = (; maxiters = 1))
         @test_throws ArgumentError fit(Spline.Linear(), [zcbs; zcbs[1]])
         @test_throws ArgumentError fit(Spline.PCHIP(), zcbs[1:2])
@@ -77,5 +91,31 @@ using ForwardDiff
         @test_throws "switches shape" ForwardDiff.gradient(
             z -> at(fit(Spline.MonotoneConvex(), ZCBYield.(z, tenors))), fill(0.03, 6)
         )
+        # smooth curves close to a kink, with knots at one and two days
+        level_end = [1 / 365, 2 / 365, 1.0, 5.0, 10.0, 20.0, 25.0, 30.0]
+        near_flat = [1 / 365, 2 / 365, 1.0, 30.0]
+        for (spline, ts, z0) in (
+                    (Spline.PCHIP(), level_end, 0.04 .+ 0.01 .* exp.(-level_end ./ 1.25)),
+                    (Spline.Akima(), level_end, 0.04 .+ 0.01 .* exp.(-level_end ./ 1.25)),
+                    (Spline.MonotoneConvex(), near_flat, [0.03, 0.03001, 0.03002, 0.04]),
+                ), method in (FinanceModels.__default_loss(spline), Fit.LeastSquares())
+            fitted = ForwardDiff.gradient(z -> discount(fit(spline, ZCBYield.(Continuous.(z), ts), method), 27.0), z0)
+            @test fitted ≈ ForwardDiff.gradient(z -> discount(ZeroRateCurve(z, ts, spline), 27.0), z0) rtol = 1.0e-6
+        end
+        # one knot has no neighbour to be flat with
+        @test ForwardDiff.derivative(r -> discount(fit(Spline.Linear(), [ZCBYield(Continuous(r), 2.0)]), 2.0), 0.03) ≈ -2 * exp(-0.06)
+        # At tenors of days, the rounding of the prices moves the rates of flat quotes well off flat.
+        # A least-squares fit can also stop on the switch, with its own error.
+        @testset "flat quotes, $spline, $(nameof(typeof(method)))" for
+            spline in (Spline.PCHIP(), Spline.Akima(), Spline.MonotoneConvex()),
+                (method, message) in ((FinanceModels.__default_loss(spline), "switches shape"), (Fit.LeastSquares(), "switches"))
+
+            for days in ([1, 7, 30], [7, 30, 91], [30, 91, 182, 365]), level in 0.01:0.005:0.08
+                ts = days ./ 365
+                @test_throws message ForwardDiff.gradient(
+                    z -> discount(fit(spline, ZCBYield.(Continuous.(z), ts), method), (ts[2] + ts[3]) / 2), fill(level, length(ts))
+                )
+            end
+        end
     end
 end

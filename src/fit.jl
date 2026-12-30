@@ -517,10 +517,10 @@ curve type as [`ZeroRateCurve`](@ref): a `Yield.MonotoneConvex` for `Spline.Mono
 its tenors with its interpolation method and `extrapolation`, by the same solve as a spline fit
 and from the same starting rates (not the curve's own); its default optimizer is the spline's.
 
-Where every quote is a single cashflow (`ZCBYield`, `ZCBPrice`, `OISYield` up to one year) and there is
-one at each knot, each price gives the zero rate at its own maturity. `fit(model, quotes)` then
-computes the knot rates directly and runs no optimizer. A `method`, `optimizer` or `solve_kwargs`
-asks for the solve.
+Where every quote is for a `Cashflow` (as `ZCBYield` and `ZCBPrice` are), with one at each knot, a
+positive maturity, and a price of the same sign as its amount, each price gives the zero rate at
+its own maturity. `fit(model, quotes)` then computes the knot rates directly and runs no
+optimizer. A `method`, `optimizer` or `solve_kwargs` asks for the solve.
 
 With fewer quotes than a polynomial or B-spline needs for its order, the order is reduced to one
 less than the number of knots (see
@@ -786,11 +786,13 @@ end
 function __zero_coupon_rates(grid, quotes)
     (; rates, tenors) = grid
     (length(quotes) == length(tenors) && all(q -> q.instrument isa FinanceCore.Cashflow, quotes)) || return nothing
-    R, T = eltype(rates), eltype(tenors)
+    R = eltype(rates)
     zs = similar(rates)
-    for (i, q) in enumerate(sort(quotes; by = maturity))
+    for (i, q) in enumerate(sort(vec(quotes); by = maturity))
         accumulated = convert(R, q.instrument.amount) / convert(R, q.price)
-        (convert(T, maturity(q)) == tenors[i] && tenors[i] > 0 && 0 < accumulated < Inf) || return nothing
+        # the time at which the curve prices the quote
+        at_knot = Yield.__knot_time(maturity(q), tenors[i]) == tenors[i] > 0
+        (at_knot && 0 < accumulated < Inf) || return nothing
         zs[i] = log(accumulated) / tenors[i]
     end
     return zs
