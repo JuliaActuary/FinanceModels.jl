@@ -16,6 +16,7 @@ using ForwardDiff
         c = fit(spline, zcbs)
         @test knots(c) ≈ continuous rtol = 1.0e-14
         @test all(q -> present_value(c, q.instrument) ≈ q.price, zcbs)
+        spline isa Union{Spline.PolynomialSpline, Spline.BSpline} || @test (@inferred fit(spline, zcbs)) == c
         solved = fit(spline, zcbs, squares)
         @test typeof(c) == typeof(solved)
         @test knots(c) ≈ knots(solved) atol = 1.0e-6
@@ -61,11 +62,14 @@ using ForwardDiff
         # a loss that is not smallest at a price error of zero
         c = fit(Spline.Linear(), zcbs, Fit.Loss(x -> (x - 0.01)^2))
         @test all(q -> present_value(c, q.instrument) ≈ q.price + 0.01, zcbs)
-        # solver settings
-        optimizer = FinanceModels.OptimizationOptimJL.LBFGS()
-        solved = fit(Spline.MonotoneConvex(), zcbs; optimizer)
-        @test solved == fit(Spline.MonotoneConvex(), zcbs, squares)
-        @test solved != fit(Spline.MonotoneConvex(), zcbs)
+        # solver settings, for a spline and for a refit; `nothing` is a setting not given
+        for model in (Spline.MonotoneConvex(), ZeroRateCurve(fill(0.05, 6), tenors))
+            direct, solved = fit(model, zcbs), fit(model, zcbs, squares)
+            @test direct != solved
+            @test fit(model, zcbs; optimizer = nothing, solve_kwargs = nothing) == direct
+            @test fit(model, zcbs; solve_kwargs = (;)) == solved
+            @test fit(model, zcbs; optimizer = FinanceModels.OptimizationOptimJL.LBFGS()) == solved
+        end
         @test_throws FinanceModels.FitConvergenceError fit(Spline.MonotoneConvex(), zcbs; solve_kwargs = (; maxiters = 1))
         @test_throws ArgumentError fit(Spline.Linear(), [zcbs; zcbs[1]])
         @test_throws ArgumentError fit(Spline.PCHIP(), zcbs[1:2])
@@ -79,6 +83,12 @@ using ForwardDiff
         quotes = [FX.Outright(pair, forward(fx, t), t) for t in tenors]
         fitted = fit(FX.Forwards(pair, 1.1, usd, Spline.Cubic()), quotes)
         @test knots(fitted.foreign) ≈ continuous rtol = 1.0e-12
+        unfitted = FX.Forwards(pair, 1.1, usd, Spline.MonotoneConvex())
+        @test fit(unfitted, quotes) != fit(unfitted, quotes, squares)
+        strikes = [forward(fx, t) for t in tenors]
+        value(k) = discount(fit(unfitted, FX.Outright.(Ref(pair), k, tenors)).foreign, 3.7)
+        bump = 1.0e-6 .* (tenors .== 2.0)
+        @test ForwardDiff.gradient(value, strikes)[3] ≈ (value(strikes .+ bump) - value(strikes .- bump)) / 2.0e-6 rtol = 1.0e-6
     end
 
     @testset "derivatives" begin
@@ -103,14 +113,22 @@ using ForwardDiff
             @test fitted ≈ ForwardDiff.gradient(z -> discount(ZeroRateCurve(z, ts, spline), 27.0), z0) rtol = 1.0e-6
         end
         # one knot has no neighbour to be flat with
-        @test ForwardDiff.derivative(r -> discount(fit(Spline.Linear(), [ZCBYield(Continuous(r), 2.0)]), 2.0), 0.03) ≈ -2 * exp(-0.06)
+        for spline in (Spline.Linear(), Spline.MonotoneConvex())
+            @test ForwardDiff.derivative(r -> discount(fit(spline, [ZCBYield(Continuous(r), 2.0)]), 2.0), 0.03) ≈ -2 * exp(-0.06)
+        end
+        # A curve's own tenors are not differentiated, also where their partials are zero.
+        for spline in (Spline.Linear(), Spline.PCHIP()), x in (0.0, 1.0)
+            @test_throws "does not differentiate" ForwardDiff.derivative(0.0) do s
+                discount(fit(ZeroRateCurve(fill(0.05, 3), [1.0, 2.0, 5.0 + x * s], spline), ZCBPrice.([0.98, 0.94, 0.8], [1.0, 2.0, 5.0])), 1.5)
+            end
+        end
         # At tenors of days, the rounding of the prices moves the rates of flat quotes well off flat.
         # A least-squares fit can also stop on the switch, with its own error.
         @testset "flat quotes, $spline, $(nameof(typeof(method)))" for
             spline in (Spline.PCHIP(), Spline.Akima(), Spline.MonotoneConvex()),
                 (method, message) in ((FinanceModels.__default_loss(spline), "switches shape"), (Fit.LeastSquares(), "switches"))
 
-            for days in ([1, 7, 30], [7, 30, 91], [30, 91, 182, 365]), level in 0.01:0.005:0.08
+            for days in ([1, 7, 30], [7, 30, 91], [30, 91, 182, 365]), level in [-0.01; -0.005; 0.01:0.005:0.08]
                 ts = days ./ 365
                 @test_throws message ForwardDiff.gradient(
                     z -> discount(fit(spline, ZCBYield.(Continuous.(z), ts), method), (ts[2] + ts[3]) / 2), fill(level, length(ts))

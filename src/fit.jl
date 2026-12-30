@@ -520,7 +520,8 @@ and from the same starting rates (not the curve's own); its default optimizer is
 Where every quote is for a `Cashflow` (as `ZCBYield` and `ZCBPrice` are), with one at each knot, a
 positive maturity, and a price of the same sign as its amount, each price gives the zero rate at
 its own maturity. `fit(model, quotes)` then computes the knot rates directly and runs no
-optimizer. A `method`, `optimizer` or `solve_kwargs` asks for the solve.
+optimizer. A `method`, `optimizer` or `solve_kwargs` (even `(;)`, but not `nothing`) asks for the
+solve. The same holds for the foreign curve of an `FX.Forwards` fitted to outrights.
 
 With fewer quotes than a polynomial or B-spline needs for its order, the order is reduced to one
 less than the number of knots (see
@@ -770,10 +771,11 @@ function __fit_knot_rates(spline, tenors, quotes, primal_quotes, method, extrapo
         loss(u, qs) = __quote_loss(__trial_curve(spline, interpolation, u, grid0.tenors, primal_extrapolation), method, qs)
         # The barrier keeps a fit that needs no solver from inferring one: several seconds for each
         # new number of quotes, which sets the width of the solver's dual numbers.
-        rates = Base.inferencebarrier(__minimize)(
+        solution = Base.inferencebarrier(__minimize)(
             loss, grid0.rates, primal_quotes, something(optimizer, default_optimizer(spline)), something(solve_kwargs, (;));
             who, hint = __SPLINE_FIT_HINT
         )
+        rates = convert(typeof(grid0.rates), solution)::typeof(grid0.rates)   # known to inference again
     end
     curve = Yield.ZeroRateCurve(rates, grid0.tenors, spline; extrapolation = primal_extrapolation)   # public result: validated (finite rates)
     return __implicit_knot_curve(curve, quotes, primal_quotes, extrapolation)
@@ -782,18 +784,20 @@ end
 # The knot rates that reprice one cashflow at each knot. Every interpolation method passes through
 # its knots, so each quote alone sets the rate at its maturity: `price = amount * exp(-rate * tenor)`.
 # `nothing` for any other quotes, and where no rate solves that (a price of zero, or of the
-# opposite sign to the amount; a maturity of zero).
+# opposite sign to the amount; a maturity of zero). Also for a curve whose tenors are dual numbers,
+# which a fit does not differentiate: the solver throws the error that says so.
 function __zero_coupon_rates(grid, quotes)
     (; rates, tenors) = grid
     (length(quotes) == length(tenors) && all(q -> q.instrument isa FinanceCore.Cashflow, quotes)) || return nothing
+    __ad_depth(eltype(tenors)) == 0 || return nothing
     R = eltype(rates)
     zs = similar(rates)
     for (i, q) in enumerate(sort(vec(quotes); by = maturity))
-        accumulated = convert(R, q.instrument.amount) / convert(R, q.price)
+        df = convert(R, q.price) / convert(R, q.instrument.amount)
         # the time at which the curve prices the quote
         at_knot = Yield.__knot_time(maturity(q), tenors[i]) == tenors[i] > 0
-        (at_knot && 0 < accumulated < Inf) || return nothing
-        zs[i] = log(accumulated) / tenors[i]
+        (at_knot && 0 < df < Inf) || return nothing
+        zs[i] = (0 - log(df)) / tenors[i]   # `-log(1.0)` would be a rate of -0.0
     end
     return zs
 end

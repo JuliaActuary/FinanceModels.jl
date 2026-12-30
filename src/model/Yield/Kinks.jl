@@ -30,11 +30,12 @@ end
 # tenor counts only where its knot does. For other quotes this is an estimate, not a bound.
 function __price_noise(c, z, q)
     noise = zero(q)
+    moved = copy(z)
     for (i, t) in pairs(c.tenors)
         t > 0 || continue
-        moved = copy(z)
         moved[i] += 16 * eps(one(eltype(z))) / t
         noise .+= abs.(__kink_quantities(c, moved) .- q)
+        moved[i] = z[i]
     end
     return noise
 end
@@ -44,6 +45,7 @@ end
 # a kink that solution lies on: its change in a kink quantity is at least the quantity itself.
 function __near_kink(c::AbstractInterpolatedZeroCurve, z, δ = zero(z))
     q0 = __kink_quantities(c, z)
+    isempty(q0) && return false
     q1 = __kink_quantities(c, z .- δ)
     tol = 16 * __knot_noise(z, c.tenors) .+ __price_noise(c, z, q0)
     return any(i -> abs(q1[i]) <= abs(q0[i] - q1[i]) + tol[i], eachindex(q0, q1))

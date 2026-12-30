@@ -135,7 +135,8 @@ in a `Yield.FlatForwardAt` extrapolation forward.
 ### Accuracy
 
 The derivative is exact for the exactly repricing curve. Bootstrap reprices to root-finder
-precision. A loss fit stops at its optimizer's tolerance, and `fit` refuses to differentiate one
+precision, and a default spline fit to zero-coupon quotes computes their rates directly. Any
+other loss fit stops at its optimizer's tolerance, and `fit` refuses to differentiate one
 unless the largest absolute component of one Newton correction of its knot rates towards the
 exact fit is at most `1e-6`. The correction is a local estimate of the fit's error, not a
 guaranteed distance to the exact solution; like the conditioning check, it does not depend on
