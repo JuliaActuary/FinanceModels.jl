@@ -294,7 +294,10 @@ default_optimizer(m) = OptimizationOptimJL.LBFGS()
 default_optimizer(m::T) where {T <: Spline.SplineCurve} = OptimizationOptimJL.Newton()
 default_optimizer(::Spline.MonotoneConvex) = OptimizationOptimJL.LBFGS()
 
-__default_loss(m) = Fit.Loss(x -> x^2)
+# The loss of a `fit` without a method. It has a name so that `__fit_knot_rates` can tell it from a loss
+# the caller gave.
+__squared(x) = x^2
+__default_loss(m) = Fit.Loss(__squared)
 
 """
     default_starts(model, variables = default_variables(model))
@@ -513,6 +516,12 @@ curve type as [`ZeroRateCurve`](@ref): a `Yield.MonotoneConvex` for `Spline.Mono
 (`fit(curve, quotes)`, a [`Yield.AbstractInterpolatedZeroCurve`](@ref)) fits new knot rates at
 its tenors with its interpolation method and `extrapolation`, by the same solve as a spline fit
 and from the same starting rates (not the curve's own); its default optimizer is the spline's.
+
+Where every quote is a single cashflow (`ZCBYield`, `ZCBPrice`, `OISYield` up to one year) and there is
+one at each knot, each price gives the zero rate at its own maturity. `fit(model, quotes)` then
+computes the knot rates directly and runs no optimizer. A `method`, `optimizer` or `solve_kwargs`
+asks for the solve.
+
 With fewer quotes than a polynomial or B-spline needs for its order, the order is reduced to one
 less than the number of knots (see
 [`Spline.PolynomialSpline`](@ref FinanceModels.Spline.PolynomialSpline)): `fit(Spline.Cubic(), quotes)`
@@ -718,7 +727,7 @@ __knot_fit_seed(::Union{Spline.PCHIP, Spline.Akima}, tenors) = 0.05 .- 0.01 .* e
 # A spline fit places its knots at the sorted quote maturities. (`fit(spline, quotes; kwargs...)`
 # reaches it through the generic method's default loss, which passes the keywords on.)
 function fit(
-        mod0::T, quotes, method::F; optimizer = default_optimizer(mod0), solve_kwargs = (;),
+        mod0::T, quotes, method::F; optimizer = nothing, solve_kwargs = nothing,
         extrapolation = :flat_forward
     ) where {T <: Spline.SplineCurve, F <: Fit.Loss}
     quotes, primal_quotes = __calibration_quotes(quotes)
@@ -732,7 +741,7 @@ end
 # accept the unfitted start.
 function fit(
         c::Yield.AbstractInterpolatedZeroCurve, quotes, method::Fit.Loss;
-        optimizer = default_optimizer(c.spline), solve_kwargs = (;)
+        optimizer = nothing, solve_kwargs = nothing
     )
     quotes, primal_quotes = __calibration_quotes(quotes)
     return __fit_knot_rates(c.spline, Yield.knot_tenors(c), quotes, primal_quotes, method, c.extrapolation; optimizer, solve_kwargs)
@@ -742,6 +751,9 @@ end
 # `Spline.MonotoneConvex()`: one trial curve per candidate built by the same `Yield.__build` as
 # `ZeroRateCurve`, and a validated `ZeroRateCurve` as the result. The callers collect the quotes
 # once, with their primal copies (`__calibration_quotes`).
+#
+# With no loss, `optimizer` or `solve_kwargs` from the caller, zero-coupon quotes at the knots need no
+# solver (`__zero_coupon_rates`).
 function __fit_knot_rates(spline, tenors, quotes, primal_quotes, method, extrapolation; optimizer, solve_kwargs)
     # The solve runs on primal quotes; dual numbers in the quotes or the extrapolation policy
     # are propagated afterwards by the implicit function theorem (see `__implicit_knot_curve`).
@@ -751,11 +763,37 @@ function __fit_knot_rates(spline, tenors, quotes, primal_quotes, method, extrapo
     # direct construction; trial curves reuse them.
     who = "fit($(spline))"
     grid0 = Yield.KnotGrid(__knot_fit_seed(spline, tenors), tenors, spline; who)
-    interpolation = Yield.__interpolation(spline, length(grid0.tenors))
-    loss(u, qs) = __quote_loss(__trial_curve(spline, interpolation, u, grid0.tenors, primal_extrapolation), method, qs)
-    rates = __minimize(loss, grid0.rates, primal_quotes, optimizer, solve_kwargs; who, hint = __SPLINE_FIT_HINT)
+    by_default = method.fn === __squared && optimizer === nothing && solve_kwargs === nothing
+    rates = by_default ? __zero_coupon_rates(grid0, primal_quotes) : nothing
+    if rates === nothing
+        interpolation = Yield.__interpolation(spline, length(grid0.tenors))
+        loss(u, qs) = __quote_loss(__trial_curve(spline, interpolation, u, grid0.tenors, primal_extrapolation), method, qs)
+        # The barrier keeps a fit that needs no solver from inferring one: several seconds for each
+        # new number of quotes, which sets the width of the solver's dual numbers.
+        rates = Base.inferencebarrier(__minimize)(
+            loss, grid0.rates, primal_quotes, something(optimizer, default_optimizer(spline)), something(solve_kwargs, (;));
+            who, hint = __SPLINE_FIT_HINT
+        )
+    end
     curve = Yield.ZeroRateCurve(rates, grid0.tenors, spline; extrapolation = primal_extrapolation)   # public result: validated (finite rates)
     return __implicit_knot_curve(curve, quotes, primal_quotes, extrapolation)
+end
+
+# The knot rates that reprice one cashflow at each knot. Every interpolation method passes through
+# its knots, so each quote alone sets the rate at its maturity: `price = amount * exp(-rate * tenor)`.
+# `nothing` for any other quotes, and where no rate solves that (a price of zero, or of the
+# opposite sign to the amount; a maturity of zero).
+function __zero_coupon_rates(grid, quotes)
+    (; rates, tenors) = grid
+    (length(quotes) == length(tenors) && all(q -> q.instrument isa FinanceCore.Cashflow, quotes)) || return nothing
+    R, T = eltype(rates), eltype(tenors)
+    zs = similar(rates)
+    for (i, q) in enumerate(sort(quotes; by = maturity))
+        accumulated = convert(R, q.instrument.amount) / convert(R, q.price)
+        (convert(T, maturity(q)) == tenors[i] && tenors[i] > 0 && 0 < accumulated < Inf) || return nothing
+        zs[i] = log(accumulated) / tenors[i]
+    end
+    return zs
 end
 
 # FX.Forwards with a spline placeholder or a knot curve as the foreign curve: given spot, the

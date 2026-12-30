@@ -765,7 +765,10 @@ using ForwardDiff
         qs = ZCBYield.([0.02, 0.025, 0.03], [1.0, 2.0, 5.0])
         fitted = fit(Spline.MonotoneConvex(), qs)
         @test fitted isa Yield.MonotoneConvex
-        @test fit(Spline.MonotoneConvex(), qs, Fit.Loss(x -> x^2)) == fitted
+        @test fit(Spline.MonotoneConvex(), qs, Fit.Loss(x -> x^2)) isa Yield.MonotoneConvex
+        # the default loss is the squared loss (coupon bonds, because `qs` needs no solver by default)
+        pars = ParYield.([0.02, 0.025, 0.03], [1.0, 2.0, 5.0])
+        @test fit(Spline.MonotoneConvex(), pars, Fit.Loss(x -> x^2)) == fit(Spline.MonotoneConvex(), pars)
         @test maximum(abs(present_value(fitted, q.instrument) - q.price) for q in qs) < 1.0e-7
         @test_throws ArgumentError fit(Spline.MonotoneConvex(), qs; extrapolation = :extension)
         @test_throws "fit(Spline.MonotoneConvex(), quotes)" fit(Spline.MonotoneConvex(), qs, Fit.Bootstrap())
