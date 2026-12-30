@@ -27,10 +27,9 @@ using PrecompileTools
         Yield.Spline(Spline.Cubic(), times, curve_rates)
         Yield.Spline(Spline.BSpline(3), times, curve_rates)
 
-        # Retain one spline fit and one generic optic-based fit so both core
-        # Optimization/AD dispatch paths remain warm without repeating them for
-        # every interpolation implementation.
+        # Zero-coupon quotes need no solver.
         fit(Spline.Linear(), q_rate)
+        # One generic optic-based fit.
         fit(Yield.NelsonSiegelSvensson(), q_rate)
 
         present_value(model_rate, Cashflow(1.0, 1.0))
@@ -42,9 +41,9 @@ using PrecompileTools
         fit(Spline.Linear(), q_cmt)
         fit(Spline.Linear(), q_cmt, Fit.Bootstrap())
         fit(Spline.Linear(), q_par, Fit.Bootstrap())
-        # Whole-curve fits with the other common interpolants.
-        fit(Spline.Cubic(), q_rate)
-        fit(Spline.MonotoneConvex(), q_rate)
+        # Whole-curve fits with the other common interpolants, of quotes that need the solver.
+        fit(Spline.Cubic(), q_cmt)
+        fit(Spline.MonotoneConvex(), q_cmt)
 
         # Direct construction and the curve queries on each curve family.
         for c in (
